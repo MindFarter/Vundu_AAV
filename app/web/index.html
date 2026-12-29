@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vundu_AAV</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2314161b'/%3E%3Cpath d='M12 8l12 8-12 8z' fill='%23ff8a1f'/%3E%3C/svg%3E">
+<style>
+:root{--back:#14161b;--panel:#1d2027;--edge:#343944;--words:#eceef2;--faint:#a4abb8;--hot:#ff8a1f;--ink:#141414;--bad:#ff8f84;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--back);color:var(--words);font:16px/1.5 system-ui,"Ubuntu","Segoe UI",sans-serif}
+[hidden]{display:none!important}
+h1,h2,h3,p{margin:0}h2{font-size:23px;margin-bottom:4px}h3{font-size:16px}
+.faint{color:var(--faint)}.small{font-size:14px}.bad{color:var(--bad)}
+a{color:var(--hot)}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:6px 22px;padding:12px 26px;border-bottom:1px solid var(--edge)}
+h1{font-size:19px}
+nav{display:flex;flex-wrap:wrap;gap:4px}
+nav button{background:none;border:0;color:var(--faint);padding:8px 13px}
+nav button:hover{color:var(--words);background:var(--panel)}
+nav button[aria-current=page]{color:var(--words);background:var(--edge)}
+main{max-width:1180px;margin:0 auto;padding:28px 26px 80px}
+button,.pick{font:inherit;font-weight:600;color:var(--words);background:var(--edge);border:0;border-radius:8px;padding:8px 15px;cursor:pointer;display:inline-block}
+button:hover:not(:disabled),.pick:hover{filter:brightness(1.18)}
+button:disabled{opacity:.45;cursor:default}
+.hot{background:var(--hot);color:var(--ink)}
+.quiet{background:none;color:var(--faint);padding:6px 9px;font-weight:500}.quiet:hover{color:var(--words)}
+:focus-visible,.pick:focus-within{outline:2px solid var(--hot);outline-offset:2px}
+input,select,textarea{font:inherit;color:inherit;background:var(--back);border:1px solid #4a505d;border-radius:8px;padding:8px 10px;width:100%;min-width:0}
+input[type=checkbox]{width:18px;height:18px;accent-color:var(--hot);flex:none}
+input[type=color]{width:52px;height:38px;padding:3px;flex:none}
+label{display:grid;gap:4px;font-size:14px;color:var(--faint)}label>*{font-size:16px;color:var(--words)}
+label.tick{display:flex;align-items:center;gap:9px;color:var(--words);font-size:16px}
+.pick input{position:absolute;opacity:0;width:1px;height:1px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.stack{display:grid;gap:18px;align-content:start}.stack>*{min-width:0}
+.panel{background:var(--panel);border-radius:12px;padding:20px}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}.wide{grid-column:1/-1}
+.drop{border:2px dashed var(--edge);border-radius:12px;padding:26px 20px;display:grid;gap:12px;justify-items:center;text-align:center}
+.drop.over{border-color:var(--hot)}
+.list{display:grid;gap:8px}
+.item{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 14px;align-items:center;background:var(--back);border-radius:9px;padding:9px 13px}
+.item img{width:64px;height:44px;object-fit:cover;border-radius:5px;background:var(--edge)}
+.name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+progress{width:100%;height:8px;appearance:none;border:0;border-radius:4px;overflow:hidden;background:var(--edge)}
+progress::-webkit-progress-bar{background:var(--edge)}progress::-webkit-progress-value{background:var(--hot)}progress::-moz-progress-bar{background:var(--hot)}
+.films{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:22px 18px}
+.film .art{display:grid;place-items:center;width:100%;aspect-ratio:16/9;padding:0;border-radius:10px;overflow:hidden;background:var(--panel);color:var(--faint)}
+.film .art img{width:100%;height:100%;object-fit:cover;display:block}
+.film .art svg{width:38px;fill:currentColor}
+.film .name{font-weight:650;margin-top:8px}
+dialog{background:var(--panel);color:inherit;border:1px solid var(--edge);border-radius:14px;padding:22px;width:min(94vw,680px);max-height:90dvh;overflow:auto}
+dialog::backdrop{background:#000a}
+#watch{width:min(96vw,calc((100dvh - 110px)*var(--shape,1.7778)));max-width:none;padding:0;background:#000;overflow:hidden}
+#watch .row{padding:8px 14px;justify-content:space-between;background:var(--panel)}
+#folder .list{max-height:52dvh;overflow:auto;margin:14px 0}
+#folder .item{grid-template-columns:auto minmax(0,1fr) auto;cursor:pointer;font-size:16px;color:var(--words)}
+.maker{display:grid;grid-template-columns:minmax(0,390px) minmax(0,1fr);gap:26px;align-items:start}
+.colours label{display:flex;align-items:center;gap:10px;color:var(--words)}
+.kinds{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:14px}.kinds .panel{display:grid;gap:10px;align-content:space-between}
+#look{padding:0;overflow:hidden;position:sticky;top:18px}
+#look .top{padding:12px 16px;display:flex;gap:12px;align-items:center;font-weight:700}#look .top img{height:30px;max-width:140px;object-fit:contain}
+.gate{max-width:430px;margin:9vh auto}
+#say{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--words);color:#14161b;border-radius:9px;padding:10px 18px;max-width:92vw;z-index:9;font-weight:550}
+@media(max-width:860px){.maker{grid-template-columns:minmax(0,1fr)}#look{position:static}main,header{padding-left:16px;padding-right:16px}}
+</style>
+<header hidden><h1>Vundu_AAV</h1><nav aria-label="Main"><button data-to="library">Library</button><button data-to="film">Make a film</button><button data-to="music">Make a music video</button><button data-to="player">Build a player</button><button data-to="settings">Settings</button></nav></header>
+
+<div class="gate panel stack" id="gate" hidden>
+  <div><h2></h2><p class="faint"></p></div>
+  <form class="stack"><label id="g-code">Setup code<input name="code" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+    <input name="user" value="owner" autocomplete="username" hidden>
+    <label>Password<input name="password" type="password" required></label>
+    <button class="hot"></button><p class="bad" role="alert" hidden></p></form>
+</div>
+
+<main hidden>
+<section id="library" class="stack">
+  <div id="queue" class="panel stack" hidden><h3>Being made</h3><div class="list"></div><p class="faint small time"></p></div>
+  <div class="row" id="find" hidden><input type="search" placeholder="Search" aria-label="Search the library" style="max-width:300px"><select aria-label="Show" style="width:auto"><option value="">Everything</option><option value="film">Films</option><option value="music">Music</option></select></div>
+  <div class="films"></div>
+  <div id="empty" class="panel stack" hidden><div><h2>Your library is empty</h2><p class="faint">Turn a video into a small .vav film, or a song and some pictures into a music video.</p></div><div class="row"><button class="hot" data-to="film">Make a film</button><button data-to="music">Make a music video</button></div></div>
+  <div class="row"><label class="pick quiet">Add .vav films you already have<input type="file" accept=".vav" multiple id="import"></label></div>
+</section>
+
+<section id="film" class="stack" hidden>
+  <div><h2>Make a film</h2><p class="faint">Any video becomes a .vav film. Your own file is never changed.</p></div>
+  <div class="drop" data-kinds="video"><b>Drop videos here</b></div>
+  <div class="list picked"></div>
+  <form class="panel stack" hidden>
+    <div class="fields">
+      <label class="one">Title<input name="title" maxlength="200"></label>
+      <label class="one">Made by<input name="artist" maxlength="200"></label>
+      <label class="one">Year<input name="year" maxlength="20"></label>
+      <label class="one wide">About it<textarea name="description" rows="2" maxlength="5000"></textarea></label>
+      <label>Picture size<select name="height"><option value="">Chosen for you</option><option value="720">720p</option><option value="1080">1080p</option><option value="1440">2K (1440p)</option><option value="2160">4K (2160p)</option></select></label>
+      <label>Quality<select name="quality"><option value="best">Best, biggest file</option><option value="good" selected>Good</option><option value="small">Small file</option><option value="tiny">Tiny file</option><option value="size">Fit a file size</option></select></label>
+      <label class="mb" hidden>File size in MB<input name="mb" type="number" min="1" step="any" value="900"></label>
+      <label>Sound<select name="sound"><option value="">Chosen for you (128 kbps)</option><option value="192">192 kbps</option><option value="256">256 kbps</option><option value="320">320 kbps</option><option value="lossless">Lossless</option></select></label>
+      <label>Time spent<select name="effort"><option value="0">Quick</option><option value="1" selected>Normal</option><option value="2">Thorough</option><option value="3">Slowest, smallest file</option></select></label>
+    </div>
+    <div class="row"><button class="hot">Make the film</button><p class="time"></p></div>
+    <p class="faint small cpu"></p>
+  </form>
+</section>
+
+<section id="music" class="stack" hidden>
+  <div><h2>Make a music video</h2><p class="faint">A song with its album cover, or as many pictures as you like.</p></div>
+  <div><h3>1. The song</h3></div>
+  <div class="drop" data-kinds="music"><b>Drop a song here</b></div>
+  <div class="list song"></div>
+  <div><h3>2. The pictures</h3><p class="faint small">They share the length of the song. Type seconds to choose for yourself.</p></div>
+  <div class="drop" data-kinds="picture"><b>Drop pictures here</b></div>
+  <div class="list pictures"></div>
+  <form class="panel stack">
+    <div class="fields">
+      <label>Title<input name="title" maxlength="200"></label><label>Artist<input name="artist" maxlength="200"></label><label>Album<input name="album" maxlength="200"></label><label>Year<input name="year" maxlength="20"></label>
+      <label>Shape<select name="shape"><option value="wide">Wide, for screens</option><option value="square">Square</option><option value="tall">Tall, for phones</option></select></label>
+      <label>Picture size<select name="height"><option value="720">720p</option><option value="1080" selected>1080p</option><option value="1440">2K (1440p)</option><option value="2160">4K (2160p)</option></select></label>
+      <label>Picture quality<select name="quality"><option value="best">Best</option><option value="good" selected>Good</option><option value="small">Small file</option></select></label>
+      <label>Sound<select name="sound"><option value="192">192 kbps</option><option value="256" selected>256 kbps</option><option value="320">320 kbps</option><option value="lossless">Lossless</option></select></label>
+      <p class="faint small wide heard"></p>
+      <label class="tick"><input name="fade" type="checkbox" checked>Fade between pictures</label>
+    </div>
+    <div class="row"><button class="hot" disabled>Make the music video</button></div>
+    <p class="faint small cpu"></p>
+  </form>
+</section>
+
+<section id="player" class="stack" hidden>
+  <div><h2>Build a player</h2><p class="faint">Your name, your colours, your language. It is free and open source, and yours to use anywhere.</p></div>
+  <div class="maker">
+    <form class="panel stack">
+      <label>Name<input name="name" maxlength="60" value="My Player"></label>
+      <label>Language<select name="lang"><option value="en">English</option><option value="es">Español</option><option value="fr">Français</option><option value="de">Deutsch</option><option value="it">Italiano</option><option value="pt">Português</option></select></label>
+      <div class="fields colours">
+        <label><input type="color" name="accent" value="#ff8a1f">Main colour</label><label><input type="color" name="back" value="#14161b">Background</label><label><input type="color" name="text" value="#eceef2">Words</label><label><input type="color" name="bar" value="#000000">Control bar</label>
+      </div>
+      <div class="row"><label class="pick">Choose a logo<input type="file" accept="image/png,image/jpeg,image/webp" name="logo"></label><button type="button" class="quiet" id="nologo" hidden>Remove the logo</button></div>
+      <div class="stack" style="gap:9px"><h3>Show</h3>
+        <label class="tick"><input type="checkbox" name="skip" checked>10 seconds back and forward</label><label class="tick"><input type="checkbox" name="subtitles" checked>Subtitles</label><label class="tick"><input type="checkbox" name="speed" checked>Speed</label><label class="tick"><input type="checkbox" name="volume" checked>Volume</label><label class="tick"><input type="checkbox" name="full" checked>Full screen</label><label class="tick"><input type="checkbox" name="title" checked>Title</label><label class="tick"><input type="checkbox" name="round" checked>Round buttons</label></div>
+    </form>
+    <div class="stack"><div class="panel" id="look"><div class="top"><img alt="" hidden><span></span></div><aav-player></aav-player></div><p class="faint small" id="nofilm" hidden>Make a film first to see it playing here.</p></div>
+  </div>
+  <div class="kinds">
+    <div class="panel"><div><h3>Web page</h3><p class="faint small">One file. Open it on any computer and drop your films in. Nothing to install.</p></div><button data-kind="web" class="hot">Download</button></div>
+    <div class="panel"><div><h3>Python 3</h3><p class="faint small">One file. It plays the films beside it. On Linux it can also open .vav films with a double click.</p></div><button data-kind="python">Download</button></div>
+    <div class="panel"><div><h3>JavaScript</h3><p class="faint small">For putting your films on your own website.</p></div><button data-kind="javascript">Download</button></div>
+    <div class="panel"><div><h3>Android</h3><p class="faint small">A project for Android Studio, which turns it into an app.</p></div><button data-kind="android">Download</button></div>
+  </div>
+</section>
+
+<section id="settings" class="stack" hidden>
+  <h2>Settings</h2>
+  <p class="panel" id="alone" hidden>This page is only open to this computer, so there is nothing to sign in to.</p>
+  <div id="account" class="stack" hidden>
+    <div class="panel stack"><div><h3>Passkeys</h3><p class="faint small">With a passkey, signing in needs your password and your fingerprint, face, phone or USB key. Add two, in case you lose one.</p></div><div class="list"></div>
+      <form class="row" id="newkey"><input name="name" placeholder="Name, such as My phone" aria-label="Name of the passkey" maxlength="60" style="max-width:280px"><button class="hot">Add a passkey</button></form><p class="faint small" id="nokeys" hidden>Passkeys need this page to be open at https://, or at http://localhost.</p></div>
+    <form class="panel stack" id="newpass"><h3>Change the password</h3><input name="user" value="owner" autocomplete="username" hidden><div class="fields"><label>Password now<input name="password" type="password" autocomplete="current-password" required></label><label>New password<input name="new" type="password" autocomplete="new-password" minlength="10" required></label></div><div><button>Change it</button></div></form>
+    <div><button id="out">Sign out</button></div>
+  </div>
+  <p class="faint small" id="version"></p>
+</section>
+</main>
+
+<dialog id="watch"><div class="row"><b class="name"></b><button class="quiet close">Close</button></div><aav-player autoplay></aav-player></dialog>
+<dialog id="folder"><h2>From the videos folder</h2><input type="search" placeholder="Search" aria-label="Search the folder"><div class="list"></div><div class="row"><button class="hot">Use these</button><button class="quiet close">Close</button></div></dialog>
+<dialog id="about"><form class="stack"><h2>Details</h2><p class="faint small facts"></p>
+  <div class="fields"><label>Title<input name="title" maxlength="200"></label><label>Made by<input name="artist" maxlength="200"></label><label>Album<input name="album" maxlength="200"></label><label>Year<input name="year" maxlength="20"></label><label>Kind of film or music<input name="genre" maxlength="200"></label><label class="wide">About it<textarea name="description" rows="3" maxlength="5000"></textarea></label>
+  <label class="wide">Chapters, one on each line<textarea name="chapters" rows="3" placeholder="0:00 Beginning&#10;4:30 The journey"></textarea></label></div>
+  <div class="row"><button class="hot">Save</button><button type="button" class="quiet close">Close</button></div>
+  <h3>Subtitles</h3><div class="list subs"></div>
+  <div class="row"><label class="pick">Add subtitles (.srt or .vtt)<input type="file" accept=".srt,.vtt" class="addsubs"></label><label class="pick">Change the cover<input type="file" accept="image/*" class="cover"></label><button type="button" class="quiet bad delete">Delete this film</button></div></form></dialog>
+<div id="say" role="status" hidden></div>
+<script src="/aav-player.js"></script>
+<script src="/app.js"></script>
+</html>

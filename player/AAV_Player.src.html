@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>AAV Player</title>
+<style>
+:root{--back:#14161b;--words:#eceef2;--hot:#ff8a1f;--ink:#111;--round:8px;--faint:color-mix(in srgb,var(--words) 62%,var(--back));--edge:color-mix(in srgb,var(--words) 18%,var(--back))}
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);background:var(--back);color:var(--words);font:16px/1.5 system-ui,"Ubuntu","Segoe UI",sans-serif}
+header{display:flex;align-items:center;gap:14px;padding:10px 18px;min-width:0}
+header img{height:34px;max-width:170px;object-fit:contain}
+h1{font-size:18px;margin:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.go{background:var(--hot);color:var(--ink);font-weight:650;border-radius:var(--round);padding:7px 15px;cursor:pointer;flex:none}
+.go:hover{filter:brightness(1.12)}
+.go:focus-within{outline:2px solid var(--words);outline-offset:2px}
+.go input{position:absolute;opacity:0;width:1px;height:1px}
+main{display:grid;grid-template-columns:minmax(0,1fr);place-items:center;min-height:0;padding:0 0 14px}
+.many main{grid-template-columns:minmax(0,1fr) 290px}
+aav-player{width:min(100%,calc((100dvh - 80px)*var(--shape,1.7778)))}
+#drop{border:2px dashed var(--edge);border-radius:14px;padding:60px 30px;text-align:center;color:var(--faint);width:min(90%,560px)}
+#drop b{display:block;color:var(--words);font-size:21px}
+.over #drop{border-color:var(--hot)}
+nav{align-self:stretch;overflow:auto;width:100%;padding:0 14px}
+nav h2{font-size:14px;color:var(--faint);margin:4px 8px 8px}
+nav button{display:block;width:100%;text-align:left;background:none;border:0;color:inherit;font:inherit;padding:9px 12px;border-radius:var(--round);cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+nav button:hover{background:color-mix(in srgb,var(--words) 9%,var(--back))}
+nav button[aria-current=true]{background:var(--hot);color:var(--ink);font-weight:650}
+:focus-visible{outline:2px solid var(--hot);outline-offset:2px}
+[hidden]{display:none!important}
+@media(max-width:800px){.many main{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);place-items:start center}}
+</style>
+<header><img id="logo" alt="" hidden><h1></h1><label class="go"><span id="open"></span><input type="file" accept=".vav" multiple></label></header>
+<main><div id="drop"><b></b><span></span></div><aav-player hidden></aav-player><nav hidden><h2></h2><div></div></nav></main>
+<script>window.AAV_PLAYER = /*@CONFIG@*/{};</script>
+<script>/*@PLAYER@*/</script>
+<script>
+const c = window.AAV_PLAYER, p = document.querySelector("aav-player"), $ = q => document.querySelector(q), t = p.words, name = c.name || "AAV Player";
+document.documentElement.lang = c.lang || "en"; document.title = $("h1").textContent = name;
+for (const [k, v] of [["--back", c.back], ["--words", c.text], ["--hot", c.accent], ["--round", c.round === false ? "8px" : "99px"]]) if (v) document.documentElement.style.setProperty(k, v);
+document.documentElement.style.setProperty("--ink", getComputedStyle(p).getPropertyValue("--ink") || "#111");
+if (c.logo) { $("#logo").src = c.logo; $("#logo").hidden = false; p.shadowRoot.querySelector(".top img").hidden = true; }
+$("#open").textContent = t.open; $("#drop b").textContent = t.drop; $("#drop span").textContent = t.drop2; $("nav h2").textContent = t.list;
+let films = [];
+/** films: Files, or { src, name } */
+function show(list, play) {
+  films = list.filter(f => f.src || /\.vav$/i.test(f.name) || list.length === 1);
+  if (!films.length) return;
+  $("#drop").hidden = true; p.hidden = false;
+  document.body.classList.toggle("many", films.length > 1); $("nav").hidden = films.length < 2;
+  $("nav div").replaceChildren(...films.map((f, i) => Object.assign(document.createElement("button"), { textContent: f.name.replace(/\.vav$/i, ""), onclick: () => p.go(i, true) })));
+  if (play) p.setAttribute("autoplay", ""); else p.removeAttribute("autoplay");
+  p.open(films.map(f => f.src || f));
+}
+p.addEventListener("change", () => [...$("nav div").children].forEach((b, i) => { b.ariaCurrent = i === p.index; }));
+p.addEventListener("loadedmetadata", () => {
+  p.style.setProperty("--shape", p.videoWidth / p.videoHeight); p.focus();
+  document.title = (p.details.title || films[p.index]?.name || "") + " - " + name;
+  if (p.details.title && $("nav div").children[p.index]) $("nav div").children[p.index].textContent = p.details.title;
+});
+$(".go input").onchange = e => { show([...e.target.files]); e.target.value = ""; };
+document.ondragover = e => { e.preventDefault(); document.body.classList.add("over"); };
+document.ondragleave = () => document.body.classList.remove("over");
+document.ondrop = async e => {
+  e.preventDefault(); document.body.classList.remove("over");
+  const files = [...e.dataTransfer.files], text = files.find(f => /\.(srt|vtt)$/i.test(f.name));
+  if (text && files.length === 1 && !p.hidden) p.addSubtitles(await text.text(), text.name.replace(/\.\w+$/, "")); else show(files);
+};
+// The Python and Android players say which films to open. So can an address: ?film=https://...
+const film = new URLSearchParams(location.search).get("film");
+// The Python player closes itself when this page is gone, so it listens for as long as this lasts.
+if (c.alive) window.alive = fetch(c.alive).then(r => r.text()).catch(() => {});
+if (c.films) fetch(c.films).then(r => r.json()).then(l => l.length && show(l)).catch(() => {});
+else if (film && /^https?:$/.test(new URL(film, location.href).protocol)) show([{ src: film, name: decodeURIComponent(film.split("/").pop()) }]);
+</script>
+</html>

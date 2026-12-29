@@ -1,0 +1,7 @@
+*
+!Cargo.toml
+!Cargo.lock
+!vav
+!app
+!player/aav-player.js
+!player/template.html

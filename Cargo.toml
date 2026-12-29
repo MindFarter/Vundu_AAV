@@ -1,0 +1,21 @@
+[workspace]
+members = ["vav", "app"]
+resolver = "2"
+
+[workspace.package]
+version = "0.0.5"
+edition = "2021"
+license = "MIT"
+authors = ["MindFarter"]
+repository = "https://github.com/MindFarter/Vundu_AAV"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+
+# Tests run the real coder, so they are optimised too, but with every check for overflow left on.
+[profile.test]
+opt-level = 3
+overflow-checks = true
+debug-assertions = true

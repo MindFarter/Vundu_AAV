@@ -1,0 +1,16 @@
+[package]
+name = "vav"
+description = "The .vav video format: decoder, encoder and file layout"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.89"
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+default = ["encode"]
+encode = []

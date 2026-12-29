@@ -1,0 +1,8 @@
+/target
+/floorplan
+/videos
+*.vav
+*.vav.part
+__pycache__/
+.DS_Store
+!player/demo.vav

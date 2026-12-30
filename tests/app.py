@@ -21,15 +21,23 @@ def ok(what, good=True):
 
 (T / "videos").mkdir()
 (T / "s.srt").write_text("1\n00:00:01,000 --> 00:00:09,000\nHello from the subtitles\n")
-ff("-f", "lavfi", "-i", "testsrc2=s=1280x720:r=24:d=12", "-f", "lavfi", "-i", "sine=440:d=12", "-i", T / "s.srt", "-metadata", "title=Test Film", "-c:v", "libx264", "-preset", "ultrafast", "-c:s", "srt", T / "film.mkv")
+ff("-f", "lavfi", "-i", "testsrc2=s=1280x720:r=24:d=12", "-f", "lavfi", "-i", "sine=440:d=12", "-f", "lavfi", "-i", "sine=880:d=12", "-i", T / "s.srt", "-map", "0", "-map", "1", "-map", "2", "-map", "3", "-metadata", "title=Test Film", "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "title=Commentary", "-c:v", "libx264", "-preset", "ultrafast", "-c:s", "srt", T / "film.mkv")
 ff("-f", "lavfi", "-i", "sine=330:d=8", "-metadata", "title=Test Song", "-metadata", "artist=Nobody", "-c:a", "pcm_s24le", "-ar", "96000", T / "videos/song.wav")
 for i, c in enumerate(["orange", "teal"]):
     ff("-f", "lavfi", "-i", f"color={c}:s=900x900", "-frames:v", "1", T / f"{c}.png")
+ff("-f", "lavfi", "-i", "testsrc2=s=640x360:r=25:d=6", "-c:v", "libvpx", "-b:v", "1M", T / "clip.webm")
+ff("-i", T / "videos/song.wav", "-af", "volume=0.5", T / "quiet.flac")
+# HDR10, with the sound first in the file and a colour far brighter than white.
+ff("-f", "lavfi", "-i", "testsrc2=s=640x360:r=24:d=3", "-vf", "format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc", "-c:v", "libx265", "-x265-params", "log-level=none:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc", T / "hdr.mkv")
 
 
 ff("-i", T / "film.mkv", "-an", "-sn", "-c:v", "libx264", "-b:v", "150k", T / "packed.mp4")
 subprocess.run([APP, "encode", T / "packed.mp4", T / "packed.vav", "--quality", "best", "--effort", "0"], check=True, stderr=subprocess.DEVNULL)
 ok("a film never comes out bigger than the original", (T / "packed.vav").stat().st_size < (T / "packed.mp4").stat().st_size)
+
+for name, more, colour in [("hdr", [], 1), ("plain", ["--no-hdr"], 0)]:
+    subprocess.run([APP, "encode", T / "hdr.mkv", T / f"{name}.vav", "--effort", "0", *more], check=True, stderr=subprocess.DEVNULL)
+    ok(f"an HDR film {'stays HDR' if colour else 'can be made ordinary'}", (T / f"{name}.vav").read_bytes()[5] == colour)
 
 
 def start():
@@ -71,7 +79,7 @@ def shot(p, name):
 start()
 try:
     code = re.search(r"Setup code: (\w+)", (T / "log").read_text())[1]
-    for path in ["/api/state", "/api/videos", "/api/film/x/film.vav", "/api/film/x"]:
+    for path in ["/api/state", "/api/videos", "/api/film/x/film.vav", "/api/film/x", "/api/draft", "/api/media?videos=song.wav", "/api/still?videos=song.wav"]:
         ok(f"{path} is shut without signing in", status(path) == 401)
     ok("sending a file is shut without signing in", status("/api/upload/" + "a" * 32 + "?name=x&at=0", "PUT") == 401)
     ok("another website cannot sign in", status("/api/login", "POST", Origin="https://bad.example", **{"Content-Type": "application/json"}) == 403)
@@ -117,26 +125,64 @@ try:
         until(p, "document.querySelector('#film .time').textContent.includes('should be about')", 90000)
         ok("and how big it will be: " + p.inner_text("#film .time"))
         shot(p, "3-film")
+        ok("its two sound tracks are offered", "English" in p.inner_text("#film .tracks") and "Commentary" in p.inner_text("#film .tracks"))
+        p.click("#film .tracks label:has-text('Commentary')")
         p.select_option("#film [name=effort]", "0"), p.click("#film button.hot")
 
         p.click("nav [data-to=music]")
         p.click("#music .drop[data-kinds=music] button:has-text('videos folder')")
         p.click("#folder .item"), p.click("#folder .hot")
-        p.set_input_files("#music .drop[data-kinds=picture] input[type=file]", [T / "orange.png", T / "teal.png"])
-        p.fill("#music .pictures input", "3")
+        p.set_input_files("#music .drop[data-kinds=scene] input[type=file]", [T / "orange.png", T / "clip.webm", T / "teal.png"])
         p.wait_for_selector("#music form button.hot:enabled")
+        shots = lambda: p.evaluate("[...document.querySelectorAll('.shot')].map(b => b.ariaLabel.split(', '))")
+        ok(f"pictures and a clip share the song {shots()}", len(shots()) == 3 and p.inner_text("#left") == "They fill the whole song.")
+        p.click(".shot:nth-child(1)"), p.fill("#chosen [name=seconds]", "3"), p.press("#chosen [name=seconds]", "Enter"), p.select_option("#chosen [name=zoom]", "in")
+        ok("a picture can be shown for longer", shots()[0][2] == "3.0 seconds" and shots()[1][1] == "0:03")
+        p.click(".shot:nth-child(2)", position={"x": 200, "y": 30}), p.click("#split")
+        ok("a clip can be cut in two", len(shots()) == 4 and p.input_value("#chosen [name=start]") != "0")
+        p.click("#remove"), p.click("#undo"), p.click("#undo")
+        ok("and the cut can be undone", len(shots()) == 3)
+        a = p.locator(".shot:nth-child(2) .right").bounding_box()
+        p.mouse.move(a["x"] + 5, a["y"] + 40), p.mouse.down(), p.mouse.move(a["x"] - 300, a["y"] + 40, steps=5), p.mouse.up()
+        ok(f"its edge can be dragged {shots()}", float(shots()[1][2].split()[0]) < 5)
+        a = p.locator(".shot:nth-child(1)").bounding_box()
+        p.mouse.move(a["x"] + 40, a["y"] + 40), p.mouse.down(), p.mouse.move(a["x"] + a["width"] + 250, a["y"] + 40, steps=8), p.mouse.up()
+        ok("and it can be moved", [s[0] for s in shots()][:2] == ["clip", "orange"])
+        marks = lambda: p.evaluate("[...document.querySelectorAll('.join')].map(b => b.title.slice(12))")
+        ok("they fade into each other to begin with", marks() == ["Fade", "Fade"])
+        p.select_option("#turns", "flip"), p.wait_for_timeout(2500)
+        ok("one transition can be used for all of them, and is shown at once", marks() == ["Flip", "Flip"] and p.inner_text("#play") == "Play" and p.inner_text("#clock")[:4] > "0:01")
+        p.click(".join >> nth=1"), p.select_option("#chosen [name=turn]", "zoomin"), p.fill("#chosen [name=turnLong]", "0.6"), p.press("#chosen [name=turnLong]", "Enter"), p.wait_for_timeout(2500)
+        ok("or a different one for each", marks() == ["Flip", "Zoom in and out"] and p.input_value("#turns") == "mixed")
+        lit = "(() => { const c = document.querySelector('#stage'), d = c.getContext('2d').getImageData(c.width / 2, c.height / 2, 1, 1).data; return [...d.slice(0, 3)] })()"
+        p.click("#wave", position={"x": 5, "y": 30}), p.click("#play"), p.wait_for_timeout(2500)
+        ok("it plays before it is made", p.evaluate("document.querySelector('#clock').textContent") > "0:01" and sum(p.evaluate(lit)) > 30)
+        p.click("#play"), p.click("#make"), p.wait_for_timeout(300)
+        ok(f"it can make a whole video by itself: {len(shots())} pieces", len(shots()) > 3)
+        p.click("#undo")
+        p.set_input_files("#addversion", T / "quiet.flac")
+        p.wait_for_selector("#music form button.hot:enabled"), p.wait_for_timeout(1500)
+        before, turned = shots(), marks()
+        p.reload(), p.wait_for_selector("#music form button.hot:enabled")
+        ok("closing the page loses nothing", shots() == before and marks() == turned and p.locator(".versions .item").count() == 1)
+        ask = lambda q, how="fetch": p.evaluate(f"fetch('/api/media?{q}').then(r => r.status)")
+        ok("the editor only reaches songs, pictures and clips in the library's folders", ask("videos=song.wav") == 200 and ask("videos=../film.mkv") == 400 and ask("path=/etc/passwd") == 400 and ask("path=" + str(T / "film.mkv")) == 400)
         ok("the song's artist is found", p.input_value("#music [name=artist]") == "Nobody")
         shot(p, "4-music")
         p.select_option("#music [name=height]", "720"), p.select_option("#music [name=sound]", "lossless")
         ok("it says what Lossless means for this song", "24-bit, 96 kHz" in p.inner_text(".heard"))
         p.click("#music form button.hot")
+        p.wait_for_selector("#library:not([hidden])")
         p.wait_for_selector("#queue .item")
         shot(p, "5-queue")
         until(p, "document.querySelectorAll('.film').length == 2", timeout=240000)
         ok("a film and a music video are made", {f["kind"] for f in json.loads((T / "data/library.json").read_text())["films"].values()} == {"film", "music"})
         until(p, "[...document.querySelectorAll('.film img')].length == 2")
         shot(p, "6-library")
-        ok("files that were sent are cleared away", not list((T / "data/incoming").iterdir()))
+        ok("files for the editor stay, and others are cleared away", len(list((T / "data/incoming").iterdir())) == 4)
+        p.click("nav [data-to=music]"), p.click("#fresh"), p.wait_for_timeout(1500)
+        ok("starting a new one clears them too", not list((T / "data/incoming").iterdir()))
+        p.click("nav [data-to=library]")
 
         p.click(".film:has-text('Test Film') .art")
         until(p, "document.querySelector('#watch aav-player').currentTime > 1.5", timeout=30000)
@@ -145,6 +191,8 @@ try:
         p.wait_for_timeout(600)
         words = p.evaluate("document.querySelector('#watch aav-player').shadowRoot.textContent.includes('Hello from the subtitles')")
         ok("its subtitles are shown", words)
+        two = p.evaluate("(async () => { const a = document.querySelector('#watch aav-player'); a.currentTime = 4; await a.soundTrack(1); await new Promise(r => setTimeout(r, 1500)); return [a.soundTracks.join(), a.currentTime, a.paused] })()")
+        ok(f"its other sound track plays from the same place {two}", two[0] == "English,Commentary" and 4 < two[1] < 8 and not two[2])
         shot(p, "7-watch")
         p.click("#watch .close")
 
@@ -203,6 +251,13 @@ try:
         until(q, "document.querySelector('aav-player').duration > 1")
         q.evaluate("document.querySelector('aav-player').play()")
         plays(q, "the web player plays, straight from a file")
+        # HDR on an ordinary screen: brought down softly, and an ordinary film after it still works.
+        for name in ["hdr", "saved"]:
+            q.set_input_files("input[type=file]", T / f"{name}.vav")
+            until(q, "document.querySelector('aav-player').duration > 1" + (" && document.querySelector('aav-player').duration < 4" if name == "hdr" else ""))
+            q.evaluate("document.querySelector('aav-player').play()"), until(q, "document.querySelector('aav-player').currentTime > .8")
+            seen = q.evaluate("(() => { const c = document.querySelector('aav-player').shadowRoot.querySelector('canvas'), o = document.createElement('canvas').getContext('2d'); o.drawImage(c, 0, 0, 300, 150); const d = o.getImageData(0, 0, 300, 150).data; let s = 0; for (const v of d) s += v; return s / d.length })()")
+            ok(f"{name}.vav is seen in the player, brightness {seen:.0f}", 80 < seen < 230)
         q.set_viewport_size({"width": 1900, "height": 1000}), q.keyboard.press("f"), q.wait_for_timeout(800)
         box = q.evaluate("(() => { const c = document.querySelector('aav-player').shadowRoot.querySelector('canvas').getBoundingClientRect(); return [document.fullscreenElement !== null, c.width, c.height, innerWidth, innerHeight] })()")
         ok(f"full screen fills the screen {box}", box[0] and box[1:3] == box[3:5])
@@ -273,6 +328,10 @@ try:
         until(q, "document.querySelector('aav-player').duration > 1")
         q.evaluate("document.querySelector('aav-player').play()")
         plays(q, "the JavaScript player plays on a website")
+        (T / "site/doc.html").write_text('<!doctype html><script src="aav-player.js"></script>\n<aav-player src="film.vav"></aav-player>')
+        q.goto("http://site.test/doc.html")
+        until(q, "document.querySelector('aav-player').duration > 1")
+        ok("the player works written into a page, as the README shows it")
         with zipfile.ZipFile(made["android"]) as z:
             ok("the Android zip is whole", z.testzip() is None and any(n.endswith("Player.java") for n in z.namelist()))
         q.close()

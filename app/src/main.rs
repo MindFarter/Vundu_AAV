@@ -20,6 +20,8 @@ const HELP: &str = "Vundu_AAV: makes .vav films, and plays them in your browser.
                                      make a music video from a song and pictures
       --sound 256|320|lossless       for films and songs. Any number from 48 to 450 kbps works too.
                                      Left out, films get 128 and songs 256
+      --tracks 1,2                   which sound tracks of a film to keep. Left out, only the first
+      --no-hdr                       change an HDR film to ordinary colour
   vundu-aav decode IN.vav OUT.y4m    turn it back into plain pictures. Use - for OUT to pipe it
   vundu-aav info IN.vav              what is inside
   vundu-aav --port 8571              use another port
@@ -74,8 +76,9 @@ fn run() -> Result<()> {
         match w.strip_prefix("--") {
             Some("help") => { print!("{HELP}"); return Ok(()) }
             Some("version") => { println!("Vundu_AAV {}", env!("CARGO_PKG_VERSION")); return Ok(()) }
+            Some("no-hdr") => { opts.insert("no-hdr".into(), String::new()); }
             Some("public") => { opts.insert("public".into(), String::new()); }
-            Some(k @ ("quality" | "size" | "height" | "effort" | "port" | "fade" | "sound" | "data" | "videos" | "address")) => { opts.insert(k.to_string(), a.next().ok_or(format!("--{k} needs a value."))?); }
+            Some(k @ ("quality" | "size" | "height" | "effort" | "port" | "fade" | "sound" | "tracks" | "data" | "videos" | "address")) => { opts.insert(k.to_string(), a.next().ok_or(format!("--{k} needs a value."))?); }
             Some(k) => return Err(format!("There is no --{k}. See --help.")),
             None => words.push(w),
         }
@@ -112,15 +115,17 @@ fn run() -> Result<()> {
             let height = opts.get("height").map(|h| h.parse().map_err(|_| "The height is a number, such as 720.")).transpose()?;
             let effort = opts.get("effort").map_or(Ok(1), |e| e.parse().ok().filter(|e| *e < 4).ok_or("Effort is 0, 1, 2 or 3."))?;
             lower_priority();
-            make(&Source::Video(src), &out, Wish { sound, aim, height, effort })
+            let tracks = opts.get("tracks").map_or(Ok(vec![]), |t| t.split(',').map(|n| n.trim().parse::<usize>().ok().filter(|n| *n > 0).map(|n| n - 1).ok_or("Tracks are numbers with commas, such as 1,3.")).collect())?;
+            make(&Source::Video(src, tracks), &out, Wish { sound, aim, height, effort, plain: opts.contains_key("no-hdr") })
         }
         ["music", song, ref pictures @ ..] if !pictures.is_empty() => {
             let song = PathBuf::from(song);
             let tall: usize = opts.get("height").map_or(Ok(1080), |h| h.parse().ok().filter(|h| (360..=2160).contains(h)).ok_or("The height is a number from 360 to 2160."))? / 2 * 2;
             let out = free_name(song.parent().unwrap_or(".".as_ref()), &song.file_stem().unwrap_or_default().to_string_lossy());
-            let from = Source::Song { sound: song, pictures: pictures.iter().map(|p| (p.into(), 0.0)).collect(), fade: opts.get("fade").is_none_or(|f| f != "no"), size: (tall * 16 / 9 / 2 * 2, tall) };
+            let turn = if opts.get("fade").is_some_and(|f| f == "no") { Turn::Cut } else { Turn::Fade };
+            let from = Source::Song { sound: song, shots: pictures.iter().map(|p| Shot { path: p.into(), seconds: 0.0, start: 0.0, fill: false, zoom: 0, turn, turn_long: 1.0 }).collect(), again: false, others: vec![], size: (tall * 16 / 9 / 2 * 2, tall) };
             lower_priority();
-            make(&from, &out, Wish { sound, aim: quality(opts.get("quality").map_or("good", |q| q))?, height: None, effort: 0 })
+            make(&from, &out, Wish { sound, aim: quality(opts.get("quality").map_or("good", |q| q))?, height: None, effort: 0, plain: false })
         }
         ["decode", src, out] => {
             if out == "-" {

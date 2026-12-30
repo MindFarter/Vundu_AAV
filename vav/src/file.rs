@@ -3,13 +3,21 @@
 //! header (64 bytes) | sound (Ogg Opus) | groups of pictures | index | details (title, cover, subtitles)
 
 pub const HEAD: usize = 64;
-/// Goes up when old players could no longer play new files.
-pub const VERSION: u8 = 1;
+/// Goes up when old players could no longer play new files. Players must go on playing the lower numbers.
+/// 2: colour from brightness, HDR, more sound tracks (Vundu_AAV 0.0.6).
+pub const VERSION: u8 = 2;
+
+/// What the colours mean.
+pub const PLAIN: u8 = 0; // BT.709
+pub const HDR_PQ: u8 = 1; // BT.2020 with the PQ curve, as in HDR10
+pub const HDR_HLG: u8 = 2; // BT.2020 with the HLG curve, as from many phones and broadcasts
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Info {
     pub w: u16,
     pub h: u16,
+    /// PLAIN, HDR_PQ or HDR_HLG.
+    pub colour: u8,
     /// Pictures a second, as a fraction.
     pub rate: (u32, u32),
     pub pictures: u32,
@@ -48,7 +56,7 @@ impl Info {
     pub fn write(&self) -> [u8; HEAD] {
         let mut v = Vec::with_capacity(HEAD);
         v.extend(b"VAV1");
-        v.extend([VERSION, 0]);
+        v.extend([VERSION, self.colour]);
         v.extend((HEAD as u16).to_le_bytes());
         v.extend(self.w.to_le_bytes());
         v.extend(self.h.to_le_bytes());
@@ -77,6 +85,7 @@ impl Info {
         let i = Info {
             w: u16::from_le_bytes([d[8], d[9]]),
             h: u16::from_le_bytes([d[10], d[11]]),
+            colour: d[5],
             rate: (u32_at(d, 12), u32_at(d, 16)),
             pictures: u32_at(d, 20),
             index_at: u64_at(d, 24),
@@ -85,7 +94,7 @@ impl Info {
             details_at: u64_at(d, 48),
             details_size: u32_at(d, 56),
         };
-        let ok = (16..=8192).contains(&i.w) && (16..=8192).contains(&i.h) && i.w % 2 == 0 && i.h % 2 == 0 && i.rate.0 > 0 && i.rate.1 > 0 && i.rate.0 as u64 <= i.rate.1 as u64 * 240;
+        let ok = (16..=8192).contains(&i.w) && (16..=8192).contains(&i.h) && i.w % 2 == 0 && i.h % 2 == 0 && i.rate.0 > 0 && i.rate.1 > 0 && i.rate.0 as u64 <= i.rate.1 as u64 * 240 && i.colour <= HDR_HLG;
         if ok && i.index_at > 0 { Ok(i) } else { Err("This file was not finished.") }
     }
 }
@@ -151,7 +160,7 @@ mod tests {
     use super::*;
     #[test]
     fn layout_comes_back() {
-        let i = Info { w: 1920, h: 1080, rate: (24000, 1001), pictures: 172_800, index_at: 5_000_000_000, sound_at: 64, sound_size: 90_000_000, details_at: 5_000_900_000, details_size: 1234 };
+        let i = Info { w: 1920, h: 1080, colour: HDR_PQ, rate: (24000, 1001), pictures: 172_800, index_at: 5_000_000_000, sound_at: 64, sound_size: 90_000_000, details_at: 5_000_900_000, details_size: 1234 };
         let d = i.write();
         assert_eq!(Info::read(&d), Ok(i));
         for k in 0..HEAD {

@@ -13,6 +13,9 @@ pub struct Work {
     pub dw: usize,
     pub dh: usize,
     pub refs: Refs,
+    /// May blocks be made with formulas? Films from before 0.0.6 never ask.
+    pub formulas: bool,
+    pub guess: Vec<u16>,
 }
 
 impl Work {
@@ -22,7 +25,7 @@ impl Work {
         for (i, r) in refs.iter().enumerate() {
             f.ref_times[i] = r.time;
         }
-        Work { f, done: vec![false; w / 4 * (h / 4)], dw: w / 4, dh: h / 4, refs }
+        Work { f, done: vec![false; w / 4 * (h / 4)], dw: w / 4, dh: h / 4, refs, formulas: true, guess: vec![0; 4096] }
     }
     pub fn mark(&mut self, x: usize, y: usize, n: usize, done: bool) {
         for j in y / 4..((y + n) / 4).min(self.dh) {
@@ -255,6 +258,29 @@ fn exact(p: &Plane, c: usize, x: usize, y: usize, mv: Mv) -> Option<usize> {
     Some((sy + PAD as i32) as usize * p.stride + (sx + PAD as i32) as usize)
 }
 
+/// The colour formula: this block's colour follows its brightness, `tint` eighths as strongly.
+pub fn tinted(w: &Work, c: usize, x: usize, y: usize, m: usize, tint: i8, out: &mut [u16]) {
+    intra(w, c, x, y, m, FLAT, out);
+    if tint == 0 {
+        return;
+    }
+    let p = &w.f.planes[0];
+    let mut light = [0i32; 1024];
+    let mut sum = 0;
+    for j in 0..m {
+        let (a, b) = (p.row(x * 2, (y + j) * 2, m * 2), p.row(x * 2, (y + j) * 2 + 1, m * 2));
+        for i in 0..m {
+            let v = (a[2 * i] + a[2 * i + 1] + b[2 * i] + b[2 * i + 1]) as i32;
+            light[j * m + i] = v;
+            sum += v;
+        }
+    }
+    let mean = (sum + (m * m / 2) as i32) >> (2 * m.trailing_zeros());
+    for (o, &l) in out[..m * m].iter_mut().zip(&light) {
+        *o = (*o as i32 + ((tint as i32 * (l - mean) + 16) >> 5)).clamp(0, TOP) as u16;
+    }
+}
+
 /// The guess for one plane of a block, from one or two earlier pictures.
 pub fn inter(refs: &Refs, c: usize, x: usize, y: usize, n: usize, m: &Motion, out: &mut [u16]) {
     // Whole-pixel movements, such as none at all, are common and need no sums.
@@ -277,18 +303,28 @@ pub fn inter(refs: &Refs, c: usize, x: usize, y: usize, n: usize, m: &Motion, ou
         }
         return;
     }
-    let mut a = [0i16; 4096];
-    let first = 0;
-    fetch(&refs[m.r[first] as usize].planes[c], c, x, y, n, n, m.mv[first], &mut a);
-    if first == 0 && m.r[1] >= 0 {
-        let mut b = [0i16; 4096];
+    match n {
+        ..=8 => between::<64>(refs, c, x, y, n, m, out),
+        16 => between::<256>(refs, c, x, y, n, m, out),
+        32 => between::<1024>(refs, c, x, y, n, m, out),
+        _ => between::<4096>(refs, c, x, y, n, m, out),
+    }
+}
+
+/// The same for movements that fall between pixels. `S` is n x n or a little more: wiping more room than that clean takes time.
+fn between<const S: usize>(refs: &Refs, c: usize, x: usize, y: usize, n: usize, m: &Motion, out: &mut [u16]) {
+    let mut a = [0i16; S];
+    fetch(&refs[m.r[0] as usize].planes[c], c, x, y, n, n, m.mv[0], &mut a);
+    if m.r[1] >= 0 {
+        let mut b = [0i16; S];
         fetch(&refs[m.r[1] as usize].planes[c], c, x, y, n, n, m.mv[1], &mut b);
         for ((o, &a), &b) in out[..n * n].iter_mut().zip(&a).zip(&b) {
-            *o = ((a as i32 + b as i32 + 16) >> 5).clamp(0, TOP) as u16;
+            // What does not fit 16 bits is far above the brightest or below the darkest, so nothing is lost by stopping there.
+            *o = (a.saturating_add(b).saturating_add(16) >> 5).clamp(0, TOP as i16) as u16;
         }
     } else {
         for (o, &a) in out[..n * n].iter_mut().zip(&a) {
-            *o = ((a as i32 + 8) >> 4).clamp(0, TOP) as u16;
+            *o = (a.saturating_add(8) >> 4).clamp(0, TOP as i16) as u16;
         }
     }
 }
@@ -298,6 +334,18 @@ pub fn inter(refs: &Refs, c: usize, x: usize, y: usize, n: usize, m: &Motion, ou
 /// Turns stored numbers back into detail and adds it to the guess already in the picture.
 /// `levels` is in reading order (row by row); only the first `reach` rows and columns are used.
 pub fn add_detail(p: &mut Plane, x: usize, y: usize, n: usize, levels: &[i16], qp: usize) {
+    match n {
+        4 => detail::<4, 16>(p, x, y, levels, qp),
+        8 => detail::<8, 64>(p, x, y, levels, qp),
+        16 => detail::<16, 256>(p, x, y, levels, qp),
+        _ => detail::<32, 1024>(p, x, y, levels, qp),
+    }
+}
+
+/// `S` is N x N.
+fn detail<const N: usize, const S: usize>(p: &mut Plane, x: usize, y: usize, levels: &[i16], qp: usize) {
+    let n = N;
+    let levels = &levels[..S];
     let lg = n.trailing_zeros();
     let m = &tables().dct[lg as usize - 2];
     let step = STEP[qp];
@@ -310,9 +358,9 @@ pub fn add_detail(p: &mut Plane, x: usize, y: usize, n: usize, levels: &[i16], q
             }
         }
     }
-    let mut tmp = [0i32; 1024];
+    let mut tmp = [0i32; S];
     for k in 0..my {
-        let mut row = [0i32; 32];
+        let mut row = [0i32; N];
         for i in 0..mx {
             row[i] = (levels[k * n + i] as i32 * step).clamp(-(1 << 19), (1 << 19) - 1);
         }
@@ -325,13 +373,12 @@ pub fn add_detail(p: &mut Plane, x: usize, y: usize, n: usize, levels: &[i16], q
     }
     let shift = 9 + lg;
     for j in 0..n {
-        let mut acc = [0i32; 32];
-        let acc = &mut acc[..n];
-        acc.fill(1 << (shift - 1));
+        let mut acc = [1i32 << (shift - 1); N];
         for i in 0..mx {
             let c = tmp[j * n + i].wrapping_add(64) >> 7;
-            for (a, &h) in acc.iter_mut().zip(&m[i * n..i * n + n]) {
-                *a = a.wrapping_add(c.wrapping_mul(h));
+            let h: &[i32; N] = m[i * n..i * n + n].try_into().unwrap();
+            for j in 0..N {
+                acc[j] = acc[j].wrapping_add(c.wrapping_mul(h[j]));
             }
         }
         for (o, &a) in p.row_mut(x, y + j, n).iter_mut().zip(acc.iter()) {

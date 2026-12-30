@@ -6,3 +6,4 @@
 __pycache__/
 .DS_Store
 !player/demo.vav
+!vav/tests/old.vav

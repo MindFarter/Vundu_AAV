@@ -20,6 +20,7 @@ use tokio::io::AsyncWriteExt;
 
 const PAGE: &str = include_str!("../web/index.html");
 const SCRIPT: &str = include_str!("../web/app.js");
+const EDITOR: &str = include_str!("../web/editor.js");
 
 pub struct Options {
     pub port: u16,
@@ -36,6 +37,8 @@ struct App {
     login: Option<Login>,
     port: u16,
     address: Option<String>,
+    /// Only a few small pictures are taken out of clips at once.
+    stills: tokio::sync::Semaphore,
     /// Only one time estimate at once: they use the processor.
     estimate: tokio::sync::Mutex<()>,
     /// Stops working out a size that nobody is waiting for any more.
@@ -80,7 +83,7 @@ async fn aside<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static
 pub fn run(o: Options) -> Result<()> {
     let lib = Library::open(o.folder.clone(), o.videos, !o.public)?;
     let login = if o.public { Some(Login::open(o.folder.join("account.json"))?) } else { None };
-    let app = Arc::new(App { lib, login, port: o.port, address: o.address.map(|a| a.trim_end_matches('/').to_string()), estimate: Default::default(), expecting: Default::default(), tried: Default::default() });
+    let app = Arc::new(App { lib, login, port: o.port, address: o.address.map(|a| a.trim_end_matches('/').to_string()), stills: tokio::sync::Semaphore::new(2), estimate: Default::default(), expecting: Default::default(), tried: Default::default() });
     tokio::runtime::Runtime::new().map_err(|e| e.to_string())?.block_on(async move {
         let place = if o.public { [0, 0, 0, 0] } else { [127, 0, 0, 1] };
         let socket = tokio::net::TcpListener::bind((std::net::Ipv4Addr::from(place), o.port)).await.map_err(|_| format!("Port {} is busy. Vundu_AAV may already be open, or choose another: --port {}", o.port, o.port.wrapping_add(1)))?;
@@ -133,6 +136,9 @@ fn routes(app: Arc<App>) -> Router {
         .route("/api/expect", post(expect))
         .route("/api/make", post(async |s: S, Json(o): Json<Order>| -> Reply { s.stop_expecting(); Ok(Json(json!({ "id": aside(move || s.lib.order(o)).await? }))) }))
         .route("/api/import", post(async |s: S, Json(f): Json<From>| -> Reply { Ok(Json(json!({ "id": aside(move || s.lib.import(&f)).await? }))) }))
+        .route("/api/draft", get(async |s: S| Json(s.lib.draft())).put(async |s: S, Json(d): Json<Value>| -> Reply { aside(move || s.lib.keep_draft(&d)).await?; done() }))
+        .route("/api/media", get(media))
+        .route("/api/still", get(still))
         .route("/api/job/{id}", delete(async |s: S, At(id): At<String>| -> Reply { s.lib.cancel(&id)?; done() }))
         .route("/api/job/{id}/again", post(async |s: S, At(id): At<String>| -> Reply { s.lib.retry(&id)?; done() }))
         .route("/api/film/{id}", get(details).post(edit).delete(async |s: S, At(id): At<String>| -> Reply { aside(move || s.lib.delete(&id)).await?; done() }))
@@ -152,6 +158,7 @@ fn routes(app: Arc<App>) -> Router {
     Router::new()
         .route("/", get(async || ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], PAGE)))
         .route("/app.js", get(async || ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], SCRIPT)))
+        .route("/editor.js", get(async || ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], EDITOR)))
         .route("/aav-player.js", get(async || ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], builder::PLAYER)))
         .route("/health", get(async || "ok"))
         .route("/api/session", get(async |s: S, h: HeaderMap| Json(session(&s, &h))))
@@ -196,7 +203,7 @@ async fn from_this_page(s: S, r: Request, then: Then) -> Response {
     h.entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static("no-store"));
     h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
     h.insert("referrer-policy", HeaderValue::from_static("same-origin"));
-    h.insert("content-security-policy", HeaderValue::from_static("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"));
+    h.insert("content-security-policy", HeaderValue::from_static("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"));
     r
 }
 
@@ -313,7 +320,7 @@ async fn look(s: S, Json(f): Json<From>) -> Reply {
             return Ok(json!({ "kind": "vav", "name": name, "bytes": bytes }));
         }
         let a = film::probe(&p)?;
-        Ok(json!({ "kind": if a.video { "video" } else { "music" }, "name": name, "bytes": bytes, "w": a.w, "h": a.h, "seconds": a.seconds, "sound": a.sound, "codec": a.codec, "whole": a.whole, "deep": a.deep, "hz": a.hz, "cover": a.cover, "hdr": a.hdr, "tags": a.tags, "subtitles": a.subtitles.len(), "chapters": a.chapters.len() }))
+        Ok(json!({ "kind": if a.video { "video" } else { "music" }, "name": name, "bytes": bytes, "w": a.w, "h": a.h, "seconds": a.seconds, "video": a.video_codec, "fps": a.rate.0 as f64 / a.rate.1 as f64, "tracks": a.tracks, "cover": a.cover, "hdr": a.colour != vav::file::PLAIN, "tags": a.tags, "subtitles": a.subtitles.len(), "chapters": a.chapters.len() }))
     }).await?;
     Ok(Json(v))
 }
@@ -337,12 +344,59 @@ async fn estimate(s: S, Json(o): Json<Order>) -> Reply {
 async fn expect(s: S, Json(o): Json<Order>) -> Reply {
     let stop = s.stop_expecting();
     let mut tried = s.tried.lock().await;
-    let key = format!("{:?} {:?}", o.from, o.height);
+    let key = format!("{:?} {:?} {}", o.from, o.height, o.plain);
     let known = tried.as_ref().filter(|t| t.0 == key).map(|t| t.1);
     let s2 = s.0.clone();
-    let (bytes, m) = aside(move || film::expect(&s2.lib.find(&o.from)?, wish(&o)?, &stop, known)).await?;
+    let (bytes, m) = aside(move || film::expect(&s2.lib.find(&o.from)?, wish(&o)?, &o.tracks, &stop, known)).await?;
     *tried = Some((key, m));
     Ok(Json(json!({ "bytes": bytes })))
+}
+
+#[derive(Deserialize)]
+struct Which {
+    upload: Option<String>,
+    videos: Option<String>,
+    path: Option<String>,
+    #[serde(default)]
+    at: f64,
+}
+
+impl Which {
+    fn file(self, s: &App) -> Result<PathBuf> {
+        let f = match self {
+            Which { upload: Some(u), .. } => From::Upload(u),
+            Which { videos: Some(v), .. } => From::Videos(v),
+            Which { path: Some(p), .. } => From::Path(p),
+            _ => return Err("Which file?".into()),
+        };
+        let p = s.lib.find(&f)?;
+        // Only songs, pictures and clips. Never a web page or a script, which could run here.
+        const SEEN: &str = " mp4 mkv mov avi webm m4v ts m2ts mpg mpeg wmv flv ogv 3gp vob mts mp3 flac wav ogg opus m4a aac wma aiff jpg jpeg png webp bmp ";
+        if p.extension().is_some_and(|e| SEEN.contains(&format!(" {} ", e.to_string_lossy().to_lowercase()))) { Ok(p) } else { Err("That file cannot be shown.".into()) }
+    }
+}
+
+/// Other websites must not be able to show or read files through this server.
+fn asked_here(h: &HeaderMap) -> std::result::Result<(), Oops> {
+    if text(h, "sec-fetch-site").is_none_or(|f| f == "same-origin") { Ok(()) } else { Err(Oops(StatusCode::FORBIDDEN, "Open Vundu_AAV from its own address.".into())) }
+}
+
+/// A song, picture or clip for the editor to play.
+async fn media(s: S, Query(w): Query<Which>, r: Request) -> std::result::Result<Response, Oops> {
+    asked_here(r.headers())?;
+    let mut a = file(w.file(&s)?, r).await;
+    a.headers_mut().insert("cross-origin-resource-policy", HeaderValue::from_static("same-origin"));
+    Ok(a)
+}
+
+/// One small picture out of a clip.
+async fn still(s: S, Query(w): Query<Which>, h: HeaderMap) -> std::result::Result<Response, Oops> {
+    asked_here(&h)?;
+    let _turn = s.stills.acquire().await.map_err(|e| e.to_string())?;
+    let at = if w.at.is_finite() { w.at.clamp(0.0, 1e6) } else { 0.0 };
+    let p = w.file(&s)?;
+    let d = aside(move || film::still(&p, at)).await?;
+    Ok(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "private, max-age=3600"), (header::HeaderName::from_static("cross-origin-resource-policy"), "same-origin")], d).into_response())
 }
 
 fn attached(name: &str) -> HeaderValue {

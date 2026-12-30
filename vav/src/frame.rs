@@ -100,6 +100,18 @@ pub type Refs = Vec<Rc<Frame>>;
 const SPREAD: [[u16; 4]; 2] = [[0, 2, 0, 2], [3, 1, 3, 1]];
 
 impl Frame {
+    /// Writes the picture with all its 10 bits, two bytes a pixel, the lower one first. For HDR.
+    pub fn show_deep(&self, w: usize, h: usize, out: &mut [u8]) {
+        let mut out = out.as_chunks_mut::<2>().0.iter_mut();
+        for (c, p) in self.planes.iter().enumerate() {
+            let sh = (c > 0) as usize;
+            for y in 0..h >> sh {
+                for (&v, o) in p.row(0, y, w >> sh).iter().zip(&mut out) {
+                    *o = v.to_le_bytes();
+                }
+            }
+        }
+    }
     /// Writes the picture as 8-bit 4:2:0, w x h, without the padding.
     pub fn show(&self, w: usize, h: usize, out: &mut [u8]) {
         let mut out = out;
@@ -108,11 +120,16 @@ impl Frame {
             let (w, h) = (w >> sh, h >> sh);
             let (now, rest) = out.split_at_mut(w * h);
             for (y, row) in now.chunks_exact_mut(w).enumerate() {
-                let add = &SPREAD[y % 2];
-                for (o, s) in row.chunks_mut(4).zip(p.row(0, y, w).chunks(4)) {
-                    for i in 0..o.len() {
+                let add: [u16; 16] = std::array::from_fn(|i| SPREAD[y % 2][i % 4]);
+                let (many, rest) = row.as_chunks_mut::<16>();
+                let (from, last) = p.row(0, y, w).as_chunks::<16>();
+                for (o, s) in many.iter_mut().zip(from) {
+                    for i in 0..16 {
                         o[i] = ((s[i] + add[i]) >> 2).min(255) as u8;
                     }
+                }
+                for ((o, s), a) in rest.iter_mut().zip(last).zip(add) {
+                    *o = ((s + a) >> 2).min(255) as u8;
                 }
             }
             out = rest;

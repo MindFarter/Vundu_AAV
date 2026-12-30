@@ -9,10 +9,27 @@ use crate::tables::*;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// A picture to store: 8-bit 4:2:0, exactly w x h, with w and h even.
+/// A picture to store: 4:2:0, exactly w x h, with w and h even.
 #[derive(Clone)]
 pub struct Picture {
     pub planes: [Vec<u8>; 3],
+    /// Pixels have 10 bits, two bytes each with the lower one first. Otherwise 8 bits.
+    pub deep: bool,
+}
+
+impl Picture {
+    /// Row y of plane c, as 10-bit pixels.
+    fn row(&self, c: usize, y: usize, w: usize, out: &mut [u16]) {
+        if self.deep {
+            for (o, s) in out[..w].iter_mut().zip(self.planes[c][y * w * 2..].as_chunks::<2>().0) {
+                *o = u16::from_le_bytes(*s).min(1023);
+            }
+        } else {
+            for (o, &s) in out[..w].iter_mut().zip(&self.planes[c][y * w..]) {
+                *o = (s as u16) << 2;
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -45,12 +62,9 @@ fn source(p: &Picture, w: usize, h: usize) -> Source {
         let mut q = Plane::new(cw >> sh, ch >> sh);
         let (sw, shh) = (w >> sh, h >> sh);
         for y in 0..q.h {
-            let from = &p.planes[c][y.min(shh - 1) * sw..][..sw];
             let row = q.row_mut(0, y, cw >> sh);
-            for (o, &s) in row.iter_mut().zip(from) {
-                *o = (s as u16) << 2;
-            }
-            let last = (from[sw - 1] as u16) << 2;
+            p.row(c, y.min(shh - 1), sw, row);
+            let last = row[sw - 1];
             row[sw..].fill(last);
         }
         q
@@ -142,7 +156,7 @@ impl Group<'_> {
         let add = [-3.0, -1.0, 2.0, 4.0, 5.0, 6.0, 6.0, 6.0][level as usize];
         let qp = (self.set.qp + add).round().clamp(0.0, 63.0) as u8;
         let slot = if keep { self.room(near.first().copied().unwrap_or(0)) } else { 255 };
-        let head = Header { key: level == 0, level, qp, time: time as u16, keep: slot, refs: refs.iter().map(|&r| r as u8).collect() };
+        let head = Header { key: level == 0, formulas: true, level, qp, time: time as u16, keep: slot, refs: refs.iter().map(|&r| r as u8).collect() };
         let stored: Vec<&Stored> = refs.iter().map(|&r| self.slots[r].as_ref().unwrap()).collect();
         let work = Work::new(padded(self.w), padded(self.h), time as i32, stored.iter().map(|s| s.frame.clone()).collect());
         let small: Vec<Rc<Source>> = stored.iter().map(|s| s.small.clone()).collect();
@@ -271,16 +285,20 @@ fn sad(a: &[u16], p: &Plane, o: usize, n: usize, limit: u32) -> u32 {
     t
 }
 
-type Rows = [[i16; 8]; 8];
+/// Numbers smaller than this share of a step are never worth storing.
+const LEAST: f32 = 0.55;
+
+/// Two 8x8 squares side by side, so the computer can work on both at once.
+type Rows = [[i16; 16]; 8];
 
 #[inline(always)]
-fn pairs(d: &mut Rows, h: usize) {
+fn pairs<const H: usize>(d: &mut Rows) {
     for j in 0..8 {
-        if j & h == 0 {
-            let (a, b) = (d[j], d[j + h]);
-            for i in 0..8 {
+        if j & H == 0 {
+            let (a, b) = (d[j], d[j + H]);
+            for i in 0..16 {
                 d[j][i] = a[i].wrapping_add(b[i]);
-                d[j + h][i] = a[i].wrapping_sub(b[i]);
+                d[j + H][i] = a[i].wrapping_sub(b[i]);
             }
         }
     }
@@ -288,44 +306,73 @@ fn pairs(d: &mut Rows, h: usize) {
 
 #[inline(always)]
 fn turn(d: &Rows) -> Rows {
-    let mut t = [[0i16; 8]; 8];
-    for j in 0..8 {
-        for i in 0..8 {
-            t[i][j] = d[j][i];
+    // Three rounds of taking every other number turn both squares on their sides.
+    let mut d = *d;
+    for _ in 0..3 {
+        let mut t = [[0i16; 16]; 8];
+        for j in 0..4 {
+            for i in 0..4 {
+                t[2 * j][2 * i] = d[j][i];
+                t[2 * j][2 * i + 1] = d[j + 4][i];
+                t[2 * j][2 * i + 8] = d[j][i + 8];
+                t[2 * j][2 * i + 9] = d[j + 4][i + 8];
+                t[2 * j + 1][2 * i] = d[j][i + 4];
+                t[2 * j + 1][2 * i + 1] = d[j + 4][i + 4];
+                t[2 * j + 1][2 * i + 8] = d[j][i + 12];
+                t[2 * j + 1][2 * i + 9] = d[j + 4][i + 12];
+            }
+        }
+        d = t;
+    }
+    d
+}
+
+#[inline(always)]
+fn weigh(mut d: Rows) -> [u32; 2] {
+    pairs::<4>(&mut d);
+    pairs::<2>(&mut d);
+    pairs::<1>(&mut d);
+    let mut d = turn(&d);
+    pairs::<4>(&mut d);
+    pairs::<2>(&mut d);
+    // The last pairing: |a + b| + |a - b| is twice the larger of the two.
+    let mut m = [0u16; 16];
+    for j in [0, 2, 4, 6] {
+        for i in 0..16 {
+            m[i] += d[j][i].unsigned_abs().max(d[j + 1][i].unsigned_abs()).min(8191);
         }
     }
-    t
+    let sum = |v: &[u16]| v.iter().map(|&v| v as u32).sum::<u32>();
+    [sum(&m[..8]), sum(&m[8..])]
 }
 
 /// How hard the difference would be to store: adds up its patterns, 8x8 at a time. n is 8 or more.
-fn effort_of(a: &[u16], b: &[u16], n: usize) -> u32 {
+/// Gives up as soon as the total reaches `limit`.
+fn effort_of(a: &[u16], b: &[u16], n: usize, limit: u32) -> u32 {
     let mut total = 0;
     for (ra, rb) in a[..n * n].chunks_exact(n * 8).zip(b[..n * n].chunks_exact(n * 8)) {
-        for x in (0..n).step_by(8) {
-            let mut d: Rows = [[0; 8]; 8];
+        if n == 8 {
+            let mut d: Rows = [[0; 16]; 8];
             for j in 0..8 {
-                let (p, q): (&[u16; 8], &[u16; 8]) = (ra[j * n + x..j * n + x + 8].try_into().unwrap(), rb[j * n + x..j * n + x + 8].try_into().unwrap());
                 for i in 0..8 {
+                    d[j][i] = ra[j * 8 + i] as i16 - rb[j * 8 + i] as i16;
+                }
+            }
+            return (weigh(d)[0] + 1) >> 1;
+        }
+        for x in (0..n).step_by(16) {
+            let mut d: Rows = [[0; 16]; 8];
+            for j in 0..8 {
+                let (p, q): (&[u16; 16], &[u16; 16]) = (ra[j * n + x..j * n + x + 16].try_into().unwrap(), rb[j * n + x..j * n + x + 16].try_into().unwrap());
+                for i in 0..16 {
                     d[j][i] = p[i] as i16 - q[i] as i16;
                 }
             }
-            pairs(&mut d, 4);
-            pairs(&mut d, 2);
-            pairs(&mut d, 1);
-            let mut d = turn(&d);
-            pairs(&mut d, 4);
-            pairs(&mut d, 2);
-            // The last pairing: |a + b| + |a - b| is twice the larger of the two.
-            let mut sum = 0u32;
-            for j in [0, 2, 4, 6] {
-                let (p, q) = (d[j], d[j + 1]);
-                let mut m = [0u16; 8];
-                for i in 0..8 {
-                    m[i] = p[i].unsigned_abs().max(q[i].unsigned_abs());
-                }
-                sum += m.iter().map(|&v| v as u32).sum::<u32>();
-            }
-            total += (sum + 1) >> 1;
+            let t = weigh(d);
+            total += ((t[0] + 1) >> 1) + ((t[1] + 1) >> 1);
+        }
+        if total >= limit {
+            return u32::MAX;
         }
     }
     total
@@ -357,31 +404,50 @@ fn patterns(lg: usize) -> &'static [Vec<f32>; 2] {
     })[lg - 2]
 }
 
-fn forward(d: &[f32], n: usize, out: &mut [f32]) {
+/// `least` is the smallest number that matters. Rows that cannot reach it are left at nothing, which saves half their work.
+fn forward(d: &[f32], n: usize, least: f32, out: &mut [f32]) {
     match n {
-        4 => forward_n::<4>(d, out),
-        8 => forward_n::<8>(d, out),
-        16 => forward_n::<16>(d, out),
-        _ => forward_n::<32>(d, out),
+        4 => forward_n::<4>(d, least, out),
+        8 => forward_n::<8>(d, least, out),
+        16 => forward_n::<16>(d, least, out),
+        _ => forward_n::<32>(d, least, out),
     }
 }
 
 #[inline(always)]
-fn forward_n<const N: usize>(d: &[f32], out: &mut [f32]) {
+fn forward_n<const N: usize>(d: &[f32], least: f32, out: &mut [f32]) {
     let [m, t] = patterns(N.trailing_zeros() as usize);
     let d: &[[f32; N]] = as_rows(d);
     let (m, t): (&[[f32; N]], &[[f32; N]]) = (as_rows(m), as_rows(t));
+    // The patterns are the same from both ends, or the opposite, so opposite rows are paired first.
+    let mut half = [[[0f32; N]; 16]; 2];
+    for y in 0..N / 2 {
+        for i in 0..N {
+            let (a, b) = (d[y][i], d[N - 1 - y][i]);
+            half[0][y][i] = a + b;
+            half[1][y][i] = a - b;
+        }
+    }
     for k in 0..N {
         let mut col = [0f32; N];
-        for y in 0..N {
+        for (row, &c) in half[k & 1][..N / 2].iter().zip(&m[k][..N / 2]) {
             for i in 0..N {
-                col[i] += m[k][y] * d[y][i];
+                col[i] += c * row[i];
+            }
+        }
+        // No number in this row can be bigger than the size of all of it together.
+        let mut sum = [0f32; 4];
+        for v in col.as_chunks::<4>().0 {
+            for i in 0..4 {
+                sum[i] += v[i] * v[i];
             }
         }
         let mut row = [0f32; N];
-        for x in 0..N {
-            for i in 0..N {
-                row[i] += col[x] * t[x][i];
+        if sum.iter().sum::<f32>() >= least * least {
+            for x in 0..N {
+                for i in 0..N {
+                    row[i] += col[x] * t[x][i];
+                }
             }
         }
         out[k * N..k * N + N].copy_from_slice(&row);
@@ -564,12 +630,14 @@ impl Picker<'_> {
             let list = merges(&self.w, x, y, n);
             let mut guess = vec![0u16; n * n];
             let mut order: Vec<(u32, usize)> = Vec::new();
+            let mut low = u32::MAX;
             for (i, m) in list.iter().enumerate() {
                 if list[..i].contains(m) {
                     continue;
                 }
                 inter(&self.w.refs, 0, x, y, n, m, &mut guess);
-                order.push((effort_of(&src[0], &guess, n) + (root * (i as f64 + 1.0)) as u32, i));
+                order.push((effort_of(&src[0], &guess, n, low.saturating_add(low / 8)).saturating_add((root * (i as f64 + 1.0)) as u32), i));
+                low = low.min(order[order.len() - 1].0);
             }
             order.sort_unstable();
             inter_cost = order[0].0;
@@ -583,6 +651,11 @@ impl Picker<'_> {
             }
             if plain && best.block.skip && self.even(x, y, n, &src[0], &best) {
                 return (best, true);
+            }
+            // Where the blocks around were cut into much smaller ones, this one nearly always is too.
+            let around = [self.w.part(x as i32 - 1, y as i32), self.w.part(x as i32, y as i32 - 1)];
+            if self.effort < 2 && n >= 32 && around.iter().all(|p| p.is_some_and(|p| p.size as u32 + 2 <= n.trailing_zeros())) {
+                return (best, false);
             }
             let (m, near, mvd, cost) = self.search(x, y, n, &src[0], hint);
             if cost < inter_cost.saturating_add((root * 4.0) as u32) && !list[..].contains(&m) {
@@ -607,15 +680,18 @@ impl Picker<'_> {
                     return;
                 }
                 intra(&e.w, 0, x, y, m, mode as usize, &mut guess);
-                let c = effort_of(of, &guess[..m * m], m) * if n == 64 { 4 } else { 1 };
+                let c = effort_of(of, &guess[..m * m], m, u32::MAX) * if n == 64 { 4 } else { 1 };
                 order.push((c + (root * if likely.contains(&mode) { 2.0 } else { 6.0 }) as u32, mode));
             };
-            for mode in likely.into_iter().chain([0, 1, 2, 6, 10, 14, 18, 22, 26, 30, 34]) {
+            // In moving pictures these rarely win, so fewer directions are tried at first.
+            let few = self.effort < 2 && (!key || self.effort == 0);
+            let (first, steps, wide): (&[u8], &[i32], usize) = if few { (&[0, 1, 2, 10, 18, 26, 34], &[4, 2, 1], 1) } else { (&[0, 1, 2, 6, 10, 14, 18, 22, 26, 30, 34], &[2, 1], 2) };
+            for mode in likely.into_iter().chain(first.iter().copied()) {
                 look(self, mode, &mut order);
             }
-            for d in [2i32, 1] {
+            for &d in steps {
                 order.sort_unstable();
-                for k in 0..2 {
+                for k in 0..wide {
                     let at = order[k].1 as i32;
                     if at >= 2 {
                         for q in [at - d, at + d] {
@@ -731,13 +807,7 @@ impl Picker<'_> {
                 d += self.detail(0, x + dx, y + dy, t, &src[0], (dx, dy, n), &mut b, i);
                 self.w.mark(x + dx, y + dy, t, true);
             }
-            for c in 1..3 {
-                let m = n / 2;
-                intra(&self.w, c, x / 2, y / 2, m, b.mode as usize, &mut guess);
-                put(&mut self.w.f.planes[c], x / 2, y / 2, m, &guess);
-                d += sse(&src[c], &self.w.f.planes[c], x / 2, y / 2, m);
-                d += self.detail(c, x / 2, y / 2, m, &src[c], (0, 0, m), &mut b, 0);
-            }
+            d += self.colour(x / 2, y / 2, n / 2, src, &mut b);
             last = self.consider(x, y, n, b.clone(), d, a, likely, refs, best);
             if b.ends[0].iter().all(|&e| e == 0) {
                 break;
@@ -745,6 +815,56 @@ impl Picker<'_> {
         }
         self.w.mark(x, y, n, false);
         false
+    }
+
+    /// Guesses and stores the colour of a block made from nearby pixels: the ordinary way, or from its brightness.
+    fn colour(&mut self, x: usize, y: usize, m: usize, src: &[Vec<u16>; 3], b: &mut Block) -> f64 {
+        let mut guess = [0u16; 1024];
+        let mut best: Option<(f64, f64, Block, [Vec<u16>; 2])> = None;
+        // The tint that fits this block best, from how its colour and brightness change together.
+        let mut tint = [0i8; 2];
+        if self.w.formulas {
+            let l: Vec<i32> = (0..m * m).map(|i| { let (j, i) = (i / m * 2, i % m * 2); let (a, b) = (self.w.f.planes[0].row(x * 2 + i, y * 2 + j, 2), self.w.f.planes[0].row(x * 2 + i, y * 2 + j + 1, 2)); (a[0] + a[1] + b[0] + b[1]) as i32 }).collect();
+            let mean = l.iter().sum::<i32>() as f64 / l.len() as f64;
+            let own: f64 = l.iter().map(|&v| (v as f64 - mean).powi(2)).sum();
+            if own > 0.0 {
+                for c in 0..2 {
+                    let both: f64 = l.iter().zip(&src[c + 1]).map(|(&v, &s)| (v as f64 - mean) * s as f64).sum();
+                    tint[c] = (both / own * 32.0).round().clamp(-31.0, 31.0) as i8;
+                }
+            }
+        }
+        for t in [None, Some(tint)] {
+            if t == Some([0; 2]) {
+                break;
+            }
+            b.tint = t;
+            let mut d = 0.0;
+            for c in 1..3 {
+                b.ends[c] = [0; 4];
+                match t {
+                    Some(t) => tinted(&self.w, c, x, y, m, t[c - 1], &mut guess),
+                    None => intra(&self.w, c, x, y, m, b.mode as usize, &mut guess),
+                }
+                put(&mut self.w.f.planes[c], x, y, m, &guess);
+                d += sse(&src[c], &self.w.f.planes[c], x, y, m);
+                d += self.detail(c, x, y, m, &src[c], (0, 0, m), b, 0);
+            }
+            let mut s = Counter { chances: &self.chances, cost: 0 };
+            if self.w.formulas { write_tint(&mut s, t) }
+            write_colour(&mut s, b, m * 2);
+            let cost = d + s.cost as f64 / 256.0 * self.lambda;
+            if best.as_ref().is_none_or(|b| cost < b.0) {
+                let made = std::array::from_fn(|c| (0..m).flat_map(|j| self.w.f.planes[c + 1].row(x, y + j, m).to_vec()).collect());
+                best = Some((cost, d, b.clone(), made));
+            }
+        }
+        let (_, d, kept, made) = best.unwrap();
+        *b = kept;
+        for c in 0..2 {
+            put(&mut self.w.f.planes[c + 1], x, y, m, &made[c]);
+        }
+        d
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -764,22 +884,21 @@ impl Picker<'_> {
     #[allow(clippy::too_many_arguments)]
     fn detail(&mut self, c: usize, x: usize, y: usize, n: usize, src: &[u16], at: (usize, usize, usize), b: &mut Block, i: usize) -> f64 {
         let (sx, sy, sn) = at;
-        let mut diff = [0f32; 1024];
-        let mut before = 0.0;
-        for j in 0..n {
-            let made = self.w.f.planes[c].row(x, y + j, n);
-            let s = &src[(sy + j) * sn + sx..][..n];
-            for ((d, &a), &m) in diff[j * n..j * n + n].iter_mut().zip(s).zip(made) {
-                *d = a as f32 - m as f32;
-            }
-            before += diff[j * n..j * n + n].iter().map(|v| v * v).sum::<f32>() as f64;
-        }
+        let before = sse_part(src, at, &self.w.f.planes[c], x, y, n);
         let step = STEP[self.qp as usize] as f32 / 16.0;
         if before < (step * step) as f64 * 0.3 {
             return 0.0;
         }
+        let mut diff = [0f32; 1024];
+        for j in 0..n {
+            let made = self.w.f.planes[c].row(x, y + j, n);
+            let s = &src[(sy + j) * sn + sx..][..n];
+            for ((d, &a), &m) in diff[j * n..j * n + n].iter_mut().zip(s).zip(made) {
+                *d = (a as i32 - m as i32) as f32;
+            }
+        }
         let mut co = [0f32; 1024];
-        forward(&diff, n, &mut co);
+        forward(&diff, n, LEAST * step, &mut co);
         let mut levels = [0i16; 1024];
         let end = self.choose(&co, n, step, (c > 0) as usize, &mut levels);
         if end == 0 {
@@ -801,7 +920,12 @@ impl Picker<'_> {
         let sz = n.trailing_zeros() as usize - 2;
         let scan = &tables().scan[sz];
         let inv = 1.0 / step;
-        let Some(top) = (0..n * n).rev().find(|&i| co[scan[i] as usize].abs() * inv >= 0.55) else { return 0 };
+        let least = LEAST * step;
+        // Most pieces have nothing worth storing. Finding that out first saves walking through them.
+        if co[..n * n].iter().fold(0f32, |m, v| m.max(v.abs())) < least {
+            return 0;
+        }
+        let Some(top) = (0..n * n).rev().find(|&i| co[scan[i] as usize].abs() >= least) else { return 0 };
         let lambda = self.lambda / 256.0;
         let bits = |f: &dyn Fn(&mut Counter)| {
             let mut c = Counter { chances: &self.chances, cost: 0 };
@@ -912,14 +1036,18 @@ impl Picker<'_> {
             }
             rough = rough.min(best);
             let mut at = Mv { x: (at.0 * 4) as i16, y: (at.1 * 4) as i16 };
-            let mut fine = |v: Mv| -> u32 {
+            let mut fine = |v: Mv, limit: u32| -> u32 {
+                let bits = bits(v);
+                if bits >= limit {
+                    return u32::MAX;
+                }
                 fetch(p, 0, x, y, n, n, v, &mut buf);
                 for (g, &b) in guess.iter_mut().zip(&buf) {
                     *g = ((b as i32 + 8) >> 4).clamp(0, TOP) as u16;
                 }
-                effort_of(src, &guess, n) + bits(v)
+                effort_of(src, &guess, n, limit - bits).saturating_add(bits)
             };
-            let mut best = fine(at);
+            let mut best = fine(at, u32::MAX);
             if self.effort == 0 {
                 // The faults at the whole pixels around usually make a bowl. Its lowest point is a good guess.
                 let c = (at.x as i32 / 4, at.y as i32 / 4);
@@ -932,7 +1060,7 @@ impl Picker<'_> {
                 let to = Mv { x: at.x + dip(whole(c.0 - 1, c.1, u32::MAX), whole(c.0 + 1, c.1, u32::MAX)), y: at.y + dip(whole(c.0, c.1 - 1, u32::MAX), whole(c.0, c.1 + 1, u32::MAX)) };
                 for v in [to, Mv { x: to.x, y: at.y }, Mv { x: at.x, y: to.y }] {
                     if v != at {
-                        let k = fine(v);
+                        let k = fine(v, best);
                         if k < best { (at, best) = (v, k) }
                         if v == to && at == to {
                             break;
@@ -947,11 +1075,11 @@ impl Picker<'_> {
                 let mut side = [0u32; 4];
                 for (c, (dx, dy)) in side.iter_mut().zip([(0, -s), (0, s), (-s, 0), (s, 0)]) {
                     let v = Mv { x: from.x + dx, y: from.y + dy };
-                    *c = fine(v);
+                    *c = fine(v, u32::MAX);
                     if *c < best { (at, best) = (v, *c) }
                 }
                 let v = Mv { x: from.x + if side[2] < side[3] { -s } else { s }, y: from.y + if side[0] < side[1] { -s } else { s } };
-                let c = fine(v);
+                let c = fine(v, best);
                 if c < best { (at, best) = (v, c) }
             }
             hint[r] = Some(at);
@@ -981,7 +1109,7 @@ impl Picker<'_> {
                 for ((g, &a), &b) in guess.iter_mut().zip(a).zip(b) {
                     *g = ((a as i32 + b as i32 + 16) >> 5).clamp(0, TOP) as u16;
                 }
-                effort_of(src, &guess, n) + bits(m)
+                effort_of(src, &guess, n, u32::MAX) + bits(m)
             };
             let mut c = mix(&halves[0], &halves[1], &both);
             if self.effort > 1 && c < cost + cost / 8 {
@@ -1048,7 +1176,7 @@ fn sse_part(src: &[u16], at: (usize, usize, usize), p: &Plane, x: usize, y: usiz
 fn fit(f: &mut Frame, src: &Plane, s: &mut Writer, last: &mut filter::Polish, lambda: f64, qp: usize, effort: u8) {
     use filter::*;
     f.planes[0].pad();
-    let kinds = kinds(&f.planes[0]);
+    let kinds = kinds(&f.planes[0], |_| true);
     let clip = clip(qp);
     let (w, h) = (src.w, src.h);
     // Big pictures have plenty of areas to learn from, so a share of them is enough.
@@ -1209,7 +1337,7 @@ mod tests {
                     (if box_ { 230 - (x * 7 ^ y * 5) % 60 } else { v } + (random(&mut s) % if x > w / 2 { 14 } else { 2 }) as usize).min(255) as u8
                 }).collect::<Vec<u8>>()
             };
-            Picture { planes: [plane(w, h, 0), plane(w / 2, h / 2, 1), plane(w / 2, h / 2, 2)] }
+            Picture { planes: [plane(w, h, 0), plane(w / 2, h / 2, 1), plane(w / 2, h / 2, 2)], deep: false }
         }).collect()
     }
 
@@ -1235,6 +1363,73 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Old films have no formulas in them, and must go on playing. This one was made by 0.0.5.
+    #[test]
+    fn slow_computers_can_leave_pictures_out() {
+        for effort in [0, 2] {
+            let (w, h) = (96, 64);
+            let pics = film(w, h, 27, 9);
+            let coded = encode_group(&pics, w, h, Settings { qp: 24.0, effort }, &AtomicBool::new(false));
+            // `after`: how many pictures are decoded whole first, as when a computer falls behind half way.
+            let play = |top: u8, after: usize| {
+                let (mut d, mut out, mut top) = (Decoder::new(w, h), Vec::new(), top);
+                for (i, c) in coded.iter().enumerate() {
+                    if i < after || !d.leave_out(&c.data, &mut top).unwrap() { d.decode(&c.data).unwrap() }
+                    while let Some(f) = d.next() { out.push((d.time(), pixels(&f))) }
+                }
+                out
+            };
+            let all = play(255, 0);
+            assert_eq!(all.len(), 27);
+            for top in 1..6 {
+                for after in [0, 5, 11, 14] {
+                    let some = play(top, after);
+                    assert!(some.len() < 27 && some.last().unwrap().0 == 26 || top == 1);
+                    // The ones that are left are exactly as they should be.
+                    assert!(some.iter().all(|(t, p)| all[*t as usize] == (*t, p.clone())), "{top} {after}");
+                }
+            }
+            // With more effort, pictures lean on more others, so more of them go.
+            let left = [5, 4, 3].map(|t| play(t, 0).len());
+            assert!(left == [17, 9, 5] || effort == 2 && left[0] == 17 && left[1] >= 5, "{left:?}");
+        }
+    }
+    #[test]
+    fn old_films_play() {
+        let old = include_bytes!("../tests/old.vav");
+        let i = crate::file::Info::read(old).unwrap();
+        assert_eq!((old[4], i.colour), (1, 0));
+        let mut d = Decoder::new(i.w as usize, i.h as usize);
+        let mut all = Vec::new();
+        for g in crate::file::read_index(&old[i.index_at as usize..][..crate::file::index_size(old[i.index_at as usize..][..8].try_into().unwrap()).unwrap()]).unwrap() {
+            d.reset();
+            for p in crate::file::pictures(&old[g.at as usize..][..g.size as usize]) {
+                d.decode(p).unwrap();
+                while let Some(f) = d.next() {
+                    let mut px = vec![0; i.w as usize * i.h as usize * 3 / 2];
+                    f.show(i.w as usize, i.h as usize, &mut px);
+                    all.extend(px);
+                }
+            }
+        }
+        assert_eq!(crate::file::crc(&all), include!("../tests/old.crc"));
+    }
+
+    /// 10-bit pictures go in and come out with 10 bits.
+    #[test]
+    fn deep_pictures_stay_deep() {
+        let (w, h) = (64, 64);
+        let plane = |n: usize, k: usize| (0..n).flat_map(|i| ((300 + i % 64 * k) as u16).to_le_bytes()).collect::<Vec<u8>>();
+        let p = Picture { planes: [plane(w * h, 1), plane(w * h / 4, 0), plane(w * h / 4, 0)], deep: true };
+        let coded = encode_group(std::slice::from_ref(&p), w, h, Settings { qp: 1.0, effort: 0 }, &AtomicBool::new(false));
+        let mut d = Decoder::new(w, h);
+        d.decode(&coded[0].data).unwrap();
+        let mut out = vec![0; w * h * 3];
+        d.next().unwrap().show_deep(w, h, &mut out);
+        let worst = out.as_chunks::<2>().0.iter().zip(p.planes.concat().as_chunks::<2>().0).map(|(a, b)| u16::from_le_bytes(*a).abs_diff(u16::from_le_bytes(*b))).max();
+        assert!(worst <= Some(2), "{worst:?}");
     }
 
     #[test]

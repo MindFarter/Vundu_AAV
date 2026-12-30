@@ -8,6 +8,8 @@ pub const PLAYER: &str = include_str!("../../player/aav-player.js");
 const PAGE: &str = include_str!("../../player/template.html");
 const PYTHON: &str = include_str!("../players/player.py");
 const JAVA: &str = include_str!("../players/android/Player.java");
+/// Android's web view gets Range headers wrong, so the part wanted goes in the address. Player.java reads it.
+const ASK: &str = "<script>{ const real = fetch; window.fetch = (url, more) => { const part = more?.headers?.Range?.slice(6); return part ? real(url + \"/\" + part).then(r => r.ok ? new Response(r.body, { status: 206 }) : r) : real(url, more); }; }</script>\n<script>";
 const MANIFEST: &str = include_str!("../players/android/AndroidManifest.xml");
 
 #[derive(Deserialize)]
@@ -94,9 +96,10 @@ pub fn build(w: &Wanted) -> Result<(String, Vec<u8>)> {
                 ("app/build.gradle".into(), include_str!("../players/android/build.gradle").replace("@PACKAGE@", &package)),
                 ("app/src/main/AndroidManifest.xml".into(), MANIFEST.into()),
                 (format!("app/src/main/java/{path}/Player.java"), JAVA.replace("@PACKAGE@", &package).replace("@BACK@", &back)),
-                ("app/src/main/assets/player.html".into(), page(&c)),
+                ("app/src/main/assets/player.html".into(), page(&c).replacen("<script>", ASK, 1)),
                 ("app/src/main/res/values/values.xml".into(), format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n    <string name=\"name\">{label}</string>\n    <color name=\"back\">{back}</color>\n    <style name=\"Player\" parent=\"@android:style/Theme.Material.NoActionBar\">\n        <item name=\"android:windowBackground\">@color/back</item>\n        <item name=\"android:colorAccent\">{hot}</item>\n    </style>\n</resources>\n")),
-                ("app/src/main/res/drawable/icon.xml".into(), format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<vector xmlns:android=\"http://schemas.android.com/apk/res/android\" android:width=\"108dp\" android:height=\"108dp\" android:viewportWidth=\"108\" android:viewportHeight=\"108\">\n    <path android:fillColor=\"{back}\" android:pathData=\"M0,0h108v108h-108z\" />\n    <path android:fillColor=\"{hot}\" android:pathData=\"M42,32L78,54L42,76z\" />\n</vector>\n")),
+                ("app/src/main/res/drawable/icon.xml".into(), "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<adaptive-icon xmlns:android=\"http://schemas.android.com/apk/res/android\">\n    <background android:drawable=\"@color/back\" />\n    <foreground android:drawable=\"@drawable/mark\" />\n</adaptive-icon>\n".into()),
+                ("app/src/main/res/drawable/mark.xml".into(), format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<vector xmlns:android=\"http://schemas.android.com/apk/res/android\" android:width=\"108dp\" android:height=\"108dp\" android:viewportWidth=\"108\" android:viewportHeight=\"108\">\n    <path android:fillColor=\"{hot}\" android:pathData=\"M42,32L78,54L42,76z\" />\n</vector>\n")),
                 ("README.txt".into(), format!("{name} for Android\n\n1. Unpack this folder.\n2. In Android Studio choose Open, and pick the folder.\n3. Plug in your phone and press Run. To make a file to share: Build > Generate App Bundles or APKs > Generate APKs.\n\n{licence}")),
             ];
             let files: Vec<(String, String)> = files.into_iter().map(|(n, d)| (format!("{file}_Android/{n}"), d)).collect();

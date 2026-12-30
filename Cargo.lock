@@ -2222,11 +2222,11 @@ dependencies = [
 
 [[package]]
 name = "vav"
-version = "0.0.5"
+version = "0.0.8"
 
 [[package]]
 name = "vundu-aav"
-version = "0.0.5"
+version = "0.0.8"
 dependencies = [
  "argon2",
  "axum",

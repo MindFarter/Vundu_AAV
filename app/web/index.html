@@ -62,6 +62,26 @@ dialog::backdrop{background:#000a}
 .gate{max-width:430px;margin:9vh auto}
 #say{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--words);color:#14161b;border-radius:9px;padding:10px 18px;max-width:92vw;z-index:9;font-weight:550}
 @media(max-width:860px){.maker{grid-template-columns:minmax(0,1fr)}#look{position:static}main,header{padding-left:16px;padding-right:16px}}
+.slim{padding:14px 18px;gap:8px}
+.see{display:grid;place-items:center;background:#000;border-radius:10px;overflow:hidden}
+#stage{display:block;max-width:100%;height:min(46vh,440px);width:auto}
+.gap{flex:1}#clock{font-variant-numeric:tabular-nums}
+#scroll{overflow-x:auto;background:var(--back);border-radius:10px;touch-action:pan-x}
+#line{position:relative;height:150px;user-select:none;-webkit-user-select:none}
+#wave{display:block;height:62px;cursor:pointer;touch-action:none}
+#lane{position:absolute;inset:66px 0 6px;height:78px}
+.shot{position:absolute;top:0;height:100%;border-radius:7px;overflow:hidden;background:var(--edge);cursor:grab;touch-action:none;outline-offset:0!important}
+.shot.on{box-shadow:inset 0 0 0 3px var(--hot)}.shot.held{cursor:grabbing;z-index:2;opacity:.85}.shot.over{opacity:.35}
+.strip{position:absolute;inset:0;display:flex;background:0 0/auto 100% repeat-x;pointer-events:none;z-index:-1}.strip img{flex:1 0 0;min-width:0;height:100%;object-fit:cover}
+.shot{isolation:isolate}
+.shot span{position:absolute;inset:auto 0 0;padding:12px 8px 3px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:linear-gradient(transparent,#000c);pointer-events:none}
+.shot i{position:absolute;top:0;bottom:0;width:11px;cursor:ew-resize}.shot i.left{left:0}.shot i.right{right:0}
+.shot i::after{content:"";position:absolute;top:26px;bottom:26px;left:4px;width:3px;border-radius:2px;background:#fffc}
+#lane .join{position:absolute;top:-12px;width:26px;height:26px;min-height:0;margin-left:-14px;padding:0;border-radius:50%;z-index:3;font-size:13px;line-height:1;background:var(--panel);color:var(--words);border:2px solid var(--words)}#lane .join.on{border-color:var(--hot);color:var(--hot)}
+.shot progress{position:absolute;inset:6px 8px auto;width:auto;left:8px;right:8px}
+#head{position:absolute;top:0;bottom:0;width:2px;background:var(--words);pointer-events:none;z-index:3}
+#chosen{display:grid;gap:12px;background:var(--back);border-radius:10px;padding:14px}
+.easy select{width:auto}
 </style>
 <header hidden><h1>Vundu_AAV</h1><nav aria-label="Main"><button data-to="library">Library</button><button data-to="film">Make a film</button><button data-to="music">Make a music video</button><button data-to="player">Build a player</button><button data-to="settings">Settings</button></nav></header>
 
@@ -78,7 +98,7 @@ dialog::backdrop{background:#000a}
   <div id="queue" class="panel stack" hidden><h3>Being made</h3><div class="list"></div><p class="faint small time"></p></div>
   <div class="row" id="find" hidden><input type="search" placeholder="Search" aria-label="Search the library" style="max-width:300px"><select aria-label="Show" style="width:auto"><option value="">Everything</option><option value="film">Films</option><option value="music">Music</option></select></div>
   <div class="films"></div>
-  <div id="empty" class="panel stack" hidden><div><h2>Your library is empty</h2><p class="faint">Turn a video into a small .vav film, or a song and some pictures into a music video.</p></div><div class="row"><button class="hot" data-to="film">Make a film</button><button data-to="music">Make a music video</button></div></div>
+  <div id="empty" class="panel stack" hidden><div><h2>Your library is empty</h2><p class="faint">Turn a video into a small .vav film, or your song into a music video.</p></div><div class="row"><button class="hot" data-to="film">Make a film</button><button data-to="music">Make a music video</button></div></div>
   <div class="row"><label class="pick quiet">Add .vav films you already have<input type="file" accept=".vav" multiple id="import"></label></div>
 </section>
 
@@ -92,26 +112,48 @@ dialog::backdrop{background:#000a}
       <label class="one">Made by<input name="artist" maxlength="200"></label>
       <label class="one">Year<input name="year" maxlength="20"></label>
       <label class="one wide">About it<textarea name="description" rows="2" maxlength="5000"></textarea></label>
-      <label>Picture size<select name="height"><option value="">Chosen for you</option><option value="720">720p</option><option value="1080">1080p</option><option value="1440">2K (1440p)</option><option value="2160">4K (2160p)</option></select></label>
+      <label>Picture size<select name="height"><option value="">Chosen for you</option><option value="720">720p</option><option value="1080">1080p</option><option value="1440">2K (1440p)</option><option value="2160">4K (2160p)</option></select><span class="faint small">720p is best for phones</span></label>
       <label>Quality<select name="quality"><option value="best">Best, biggest file</option><option value="good" selected>Good</option><option value="small">Small file</option><option value="tiny">Tiny file</option><option value="size">Fit a file size</option></select></label>
       <label class="mb" hidden>File size in MB<input name="mb" type="number" min="1" step="any" value="900"></label>
       <label>Sound<select name="sound"><option value="">Chosen for you (128 kbps)</option><option value="192">192 kbps</option><option value="256">256 kbps</option><option value="320">320 kbps</option><option value="lossless">Lossless</option></select></label>
+      <label class="hdr" hidden>Colour<select name="plain"><option value="">Keep the HDR</option><option value="yes">Ordinary colour</option></select></label>
       <label>Time spent<select name="effort"><option value="0">Quick</option><option value="1" selected>Normal</option><option value="2">Thorough</option><option value="3">Slowest, smallest file</option></select></label>
     </div>
+    <div class="tracks" hidden><h3>Sound tracks</h3><p class="faint small">Tick the ones to keep. The first one plays at the start, and people can change to the others.</p><div class="list"></div></div>
     <div class="row"><button class="hot">Make the film</button><p class="time"></p></div>
     <p class="faint small cpu"></p>
   </form>
 </section>
 
 <section id="music" class="stack" hidden>
-  <div><h2>Make a music video</h2><p class="faint">A song with its album cover, or as many pictures as you like.</p></div>
-  <div><h3>1. The song</h3></div>
-  <div class="drop" data-kinds="music"><b>Drop a song here</b></div>
+  <div class="row" style="justify-content:space-between"><div><h2>Make a music video</h2><p class="faint">Your song, with pictures and video clips along it. Your own files are never changed.</p></div><button type="button" class="quiet" id="fresh">Start a new one</button></div>
+  <h3>1. The song</h3>
+  <div class="drop slim" data-kinds="music"><b>Drop a song here</b></div>
   <div class="list song"></div>
-  <div><h3>2. The pictures</h3><p class="faint small">They share the length of the song. Type seconds to choose for yourself.</p></div>
-  <div class="drop" data-kinds="picture"><b>Drop pictures here</b></div>
-  <div class="list pictures"></div>
-  <form class="panel stack">
+  <h3>2. Pictures and clips</h3>
+  <div class="drop slim" data-kinds="scene"><b>Drop pictures and video clips here</b></div>
+
+  <div id="edit" class="panel stack" hidden>
+    <div class="see"><canvas id="stage" width="960" height="540" aria-label="How it will look"></canvas></div>
+    <div class="row tools"><button type="button" class="hot" id="play">Play</button><span id="clock" class="faint"></span><span class="gap"></span>
+      <button type="button" id="split" title="S">Cut here</button><button type="button" id="copy">Copy</button><button type="button" id="remove" title="Delete">Remove</button>
+      <button type="button" id="undo" title="Ctrl+Z">Undo</button><button type="button" id="redo" title="Ctrl+Shift+Z">Redo</button>
+      <button type="button" id="further" aria-label="Show more of the song">&minus;</button><button type="button" id="nearer" aria-label="Show less, but bigger">+</button></div>
+    <div id="scroll"><div id="line"><canvas id="wave" aria-hidden="true"></canvas><div id="lane"></div><div id="head"></div></div></div>
+    <div class="row"><p class="faint small" id="left" role="status"></p><button type="button" class="quiet" id="fill">Fill the song</button></div>
+    <div class="row easy"><b>Transitions:</b><label class="tick">all of them<select id="turns"><option value="">None</option><option value="fade" selected>Fade</option><option value="black">Fade through black</option><option value="flip">Flip</option><option value="zoomin">Zoom in and out</option><option value="zoomout">Zoom out and in</option><option value="slide">Slide</option><option value="mixed" hidden>Different ones</option></select></label><label class="tick">seconds<input id="turnlong" type="number" min="0.2" max="3" step="0.1" value="1" style="width:84px"></label><span class="faint small">To change only one, click the round mark where two meet.</span></div>
+    <div id="chosen" hidden><b class="name"></b>
+      <div class="fields"><label>Seconds shown<input name="seconds" type="number" min="0.3" step="0.1"></label><label class="start">Start the clip at (seconds)<input name="start" type="number" min="0" step="0.1"></label>
+        <label>Fit<select name="fill"><option value="">Show all of it</option><option value="yes">Fill the screen</option></select></label>
+        <label class="zoom">Movement<select name="zoom"><option value="">Still</option><option value="in">Slowly closer</option><option value="out">Slowly away</option></select></label>
+        <label class="turn">Transition before it<select name="turn"><option value="">None</option><option value="fade">Fade</option><option value="black">Fade through black</option><option value="flip">Flip</option><option value="zoomin">Zoom in and out</option><option value="zoomout">Zoom out and in</option><option value="slide">Slide</option></select></label><label class="turnlong">Transition, in seconds<input name="turnLong" type="number" min="0.2" max="3" step="0.1"></label></div>
+      <div class="row"><button type="button" class="quiet" id="everyone">Show all of them this way</button><span class="faint small long"></span></div></div>
+    <div class="row easy"><b>Make it for me:</b><label class="tick">change every<select id="every"><option value="2">2 beats</option><option value="4" selected>4 beats</option><option value="8">8 beats</option><option value="16">16 beats</option></select></label><button type="button" id="make">Make it</button><label class="tick"><input type="checkbox" id="snap" checked>Cut on the beat</label><span class="faint small" id="beat"></span></div>
+    <p class="faint small">Drag to change the order. Drag an edge to make it longer or shorter. Click the song to jump there. Keys: space plays, S cuts, Delete removes.</p>
+  </div>
+
+  <h3>3. Make it</h3>
+  <form class="panel stack last">
     <div class="fields">
       <label>Title<input name="title" maxlength="200"></label><label>Artist<input name="artist" maxlength="200"></label><label>Album<input name="album" maxlength="200"></label><label>Year<input name="year" maxlength="20"></label>
       <label>Shape<select name="shape"><option value="wide">Wide, for screens</option><option value="square">Square</option><option value="tall">Tall, for phones</option></select></label>
@@ -119,9 +161,11 @@ dialog::backdrop{background:#000a}
       <label>Picture quality<select name="quality"><option value="best">Best</option><option value="good" selected>Good</option><option value="small">Small file</option></select></label>
       <label>Sound<select name="sound"><option value="192">192 kbps</option><option value="256" selected>256 kbps</option><option value="320">320 kbps</option><option value="lossless">Lossless</option></select></label>
       <p class="faint small wide heard"></p>
-      <label class="tick"><input name="fade" type="checkbox" checked>Fade between pictures</label>
     </div>
-    <div class="row"><button class="hot" disabled>Make the music video</button></div>
+    <div><h3>Other versions of the song</h3><p class="faint small">Such as an instrumental. People can change to them in the player. You can leave this empty.</p></div>
+    <div class="list versions"></div>
+    <div class="row"><label class="pick">Add a version<input type="file" accept="audio/*,.flac,.opus,.m4a" multiple id="addversion"></label></div>
+    <div class="row"><button class="hot" disabled>Make the music video</button><span class="faint small" id="why"></span></div>
     <p class="faint small cpu"></p>
   </form>
 </section>
@@ -145,7 +189,7 @@ dialog::backdrop{background:#000a}
     <div class="panel"><div><h3>Web page</h3><p class="faint small">One file. Open it on any computer and drop your films in. Nothing to install.</p></div><button data-kind="web" class="hot">Download</button></div>
     <div class="panel"><div><h3>Python 3</h3><p class="faint small">One file. It plays the films beside it. On Linux it can also open .vav films with a double click.</p></div><button data-kind="python">Download</button></div>
     <div class="panel"><div><h3>JavaScript</h3><p class="faint small">For putting your films on your own website.</p></div><button data-kind="javascript">Download</button></div>
-    <div class="panel"><div><h3>Android</h3><p class="faint small">A project for Android Studio, which turns it into an app.</p></div><button data-kind="android">Download</button></div>
+    <div class="panel"><div><h3>Android</h3><p class="faint small">A project for Android Studio, which turns it into an app with your name and colours. A ready-made app is on the project's GitHub page.</p></div><button data-kind="android">Download</button></div>
   </div>
 </section>
 
@@ -173,4 +217,5 @@ dialog::backdrop{background:#000a}
 <div id="say" role="status" hidden></div>
 <script src="/aav-player.js"></script>
 <script src="/app.js"></script>
+<script src="/editor.js"></script>
 </html>

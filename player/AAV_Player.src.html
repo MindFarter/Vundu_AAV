@@ -17,7 +17,7 @@ h1{font-size:18px;margin:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-s
 main{display:grid;grid-template-columns:minmax(0,1fr);place-items:center;min-height:0;padding:0 0 14px}
 .many main{grid-template-columns:minmax(0,1fr) 290px}
 aav-player{width:min(100%,calc((100dvh - 80px)*var(--shape,1.7778)))}
-#drop{border:2px dashed var(--edge);border-radius:14px;padding:60px 30px;text-align:center;color:var(--faint);width:min(90%,560px)}
+#drop{border:2px dashed var(--edge);border-radius:14px;padding:60px 30px;text-align:center;color:var(--faint);width:min(90%,560px);cursor:pointer}
 #drop b{display:block;color:var(--words);font-size:21px}
 .over #drop{border-color:var(--hot)}
 nav{align-self:stretch;overflow:auto;width:100%;padding:0 14px}
@@ -40,6 +40,9 @@ for (const [k, v] of [["--back", c.back], ["--words", c.text], ["--hot", c.accen
 document.documentElement.style.setProperty("--ink", getComputedStyle(p).getPropertyValue("--ink") || "#111");
 if (c.logo) { $("#logo").src = c.logo; $("#logo").hidden = false; p.shadowRoot.querySelector(".top img").hidden = true; }
 $("#open").textContent = t.open; $("#drop b").textContent = t.drop; $("#drop span").textContent = t.drop2; $("nav h2").textContent = t.list;
+// Nothing can be dropped on a phone, so there it is a button.
+if (matchMedia("(hover:none)").matches) { $("#drop b").textContent = t.open; $("#drop span").textContent = ".vav"; }
+$("#drop").onclick = () => $(".go input").click();
 let films = [];
 /** films: Files, or { src, name } */
 function show(list, play) {

@@ -1,5 +1,5 @@
 //! The films that have been made, and the ones waiting to be made. Both are kept on disk, so a restart loses nothing.
-use crate::film::{self, Aim, Progress, Result, Source, Wish};
+use crate::film::{self, Aim, Progress, Result, Shot, Source, Turn, Wish};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -30,12 +30,30 @@ pub struct Shown {
     pub from: From,
     #[serde(default)]
     pub seconds: f64,
+    /// Where in a clip to begin.
+    #[serde(default)]
+    pub start: f64,
+    #[serde(default)]
+    pub fill: bool,
+    /// in, out, or nothing.
+    #[serde(default)]
+    pub zoom: String,
+    /// The transition from the one before it. Lists from before there was a choice have only `fade`, for all of them.
+    pub turn: Option<String>,
+    pub turn_long: Option<f64>,
+}
+
+/// Another version of a song, such as one without the singing.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Version {
+    pub from: From,
+    pub label: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Order {
     pub from: From,
-    /// Pictures for a song. None for a film.
+    /// Pictures and clips for a song. None for a film.
     pub pictures: Option<Vec<Shown>>,
     #[serde(default)]
     pub fade: bool,
@@ -53,6 +71,24 @@ pub struct Order {
     pub sound: String,
     #[serde(default)]
     pub details: Value,
+    /// Which sound tracks of a film to keep. Empty for the first.
+    #[serde(default)]
+    pub tracks: Vec<usize>,
+    /// Bring HDR down to ordinary colour.
+    #[serde(default)]
+    pub plain: bool,
+    /// Start again from the first picture when they end before the song.
+    #[serde(default)]
+    pub again: bool,
+    #[serde(default)]
+    pub versions: Vec<Version>,
+}
+
+impl Order {
+    /// Every file this film is made from.
+    fn files(&self) -> impl Iterator<Item = &From> {
+        std::iter::once(&self.from).chain(self.pictures.iter().flatten().map(|p| &p.from)).chain(self.versions.iter().map(|v| &v.from))
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -214,15 +250,18 @@ impl Library {
 
     pub fn order(&self, o: Order) -> Result<String> {
         if o.pictures.as_ref().is_some_and(|p| p.is_empty() || p.len() > 1000) {
-            return Err("Add at least one picture, and no more than 1000.".into());
+            return Err("Add at least one picture or clip, and no more than 1000.".into());
         }
-        if o.pictures.iter().flatten().any(|p| !(0.0..=86400.0).contains(&p.seconds)) {
+        if o.pictures.iter().flatten().any(|p| !(0.0..=86400.0).contains(&p.seconds) || !(0.0..=360_000.0).contains(&p.start)) {
             return Err("The seconds for a picture must be a number that is not below zero.".into());
+        }
+        if o.versions.len() > 8 {
+            return Err("A music video can have up to 8 other versions of the song.".into());
         }
         wish(&o)?;
         let src = self.find(&o.from)?;
-        for p in o.pictures.iter().flatten() {
-            self.find(&p.from)?;
+        for f in o.files() {
+            self.find(f)?;
         }
         let name = o.details["title"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).unwrap_or_else(|| src.file_stem().unwrap_or_default().to_string_lossy().into_owned());
         let id = random_id();
@@ -262,8 +301,8 @@ impl Library {
         self.save(&b)?;
         // Sent files are not needed any more, unless another waiting film uses them too.
         if let Some(j) = gone {
-            for f in std::iter::once(&j.order.from).chain(j.order.pictures.iter().flatten().map(|p| &p.from)) {
-                let used = b.jobs.iter().any(|j| j.order.from == *f || j.order.pictures.iter().flatten().any(|p| p.from == *f));
+            for f in j.order.files() {
+                let used = b.jobs.iter().any(|j| j.order.files().any(|g| g == f)) || matches!(f, From::Upload(u) if self.draft_uses(u));
                 if let (From::Upload(u), false) = (f, used) {
                     let _ = std::fs::remove_dir_all(self.incoming(u)?);
                 }
@@ -329,12 +368,14 @@ impl Library {
         let src = self.find(&o.from)?;
         let old = src.metadata().map_or(0, |m| m.len());
         let from = match &o.pictures {
-            None => Source::Video(src),
+            None => Source::Video(src, o.tracks.clone()),
             Some(p) => {
                 let tall = o.height.unwrap_or(1080).clamp(720, 2160) / 2 * 2;
                 let wide = tall * 16 / 9 / 2 * 2;
                 let size = match o.shape.as_str() { "square" => (tall, tall), "tall" => (tall, wide), _ => (wide, tall) };
-                Source::Song { sound: src, pictures: p.iter().map(|p| Ok((self.find(&p.from)?, p.seconds))).collect::<Result<_>>()?, fade: o.fade, size }
+let shots = p.iter().map(|p| Ok(Shot { path: self.find(&p.from)?, seconds: p.seconds, start: p.start, fill: p.fill, zoom: match p.zoom.as_str() { "in" => 1, "out" => -1, _ => 0 }, turn: Turn::named(p.turn.as_deref().unwrap_or(if o.fade { "fade" } else { "" })), turn_long: p.turn_long.unwrap_or(1.0) })).collect::<Result<_>>()?;
+                let others = o.versions.iter().map(|v| Ok((self.find(&v.from)?, v.label.chars().take(60).collect()))).collect::<Result<_>>()?;
+                Source::Song { sound: src, shots, again: o.again, size, others }
             }
         };
         let out = film::free_name(&self.folder.join("films"), &safe_name(&job.name));
@@ -394,12 +435,36 @@ impl Library {
         self.save(&b)
     }
 
+    /// The music video being edited, kept here so closing the page loses nothing.
+    pub fn draft(&self) -> Value {
+        std::fs::read(self.folder.join("draft.json")).ok().and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or(Value::Null)
+    }
+    pub fn keep_draft(&self, d: &Value) -> Result<()> {
+        let old = self.draft().to_string();
+        let new = d.to_string();
+        write_safely(&self.folder.join("draft.json"), new.as_bytes())?;
+        // Files that were only waiting for the old one are not needed any more.
+        let b = self.books();
+        for f in std::fs::read_dir(self.folder.join("incoming")).into_iter().flatten().flatten() {
+            let id = f.file_name().to_string_lossy().into_owned();
+            if old.contains(&id) && !new.contains(&id) && !b.jobs.iter().any(|j| j.order.files().any(|g| *g == From::Upload(id.clone()))) {
+                let _ = std::fs::remove_dir_all(f.path());
+            }
+        }
+        Ok(())
+    }
+    /// Files in the draft stay, so the video can be changed and made again. Its text holds their long random names.
+    fn draft_uses(&self, id: &str) -> bool {
+        std::fs::read_to_string(self.folder.join("draft.json")).is_ok_and(|t| t.contains(id))
+    }
+
     /// Forgets files that were sent but never used, after two days.
     pub fn sweep(&self) {
-        let used: Vec<String> = self.books().jobs.iter().flat_map(|j| std::iter::once(&j.order.from).chain(j.order.pictures.iter().flatten().map(|p| &p.from)).filter_map(|f| if let From::Upload(u) = f { Some(u.clone()) } else { None }).collect::<Vec<_>>()).collect();
+        let used: Vec<String> = self.books().jobs.iter().flat_map(|j| j.order.files().filter_map(|f| if let From::Upload(u) = f { Some(u.clone()) } else { None }).collect::<Vec<_>>()).collect();
         for d in std::fs::read_dir(self.folder.join("incoming")).into_iter().flatten().flatten() {
             let old = d.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|t| t.as_secs() > 2 * 86400);
-            if old && !used.contains(&d.file_name().to_string_lossy().into_owned()) {
+            let id = d.file_name().to_string_lossy().into_owned();
+            if old && !used.contains(&id) && !self.draft_uses(&id) {
                 let _ = std::fs::remove_dir_all(d.path());
             }
         }
@@ -412,7 +477,7 @@ pub fn wish(o: &Order) -> Result<Wish> {
         Some(mb) => Aim::Size((mb * 1e6) as u64),
         None => crate::quality(if o.quality.is_empty() { "good" } else { &o.quality })?,
     };
-    Ok(Wish { sound: crate::sound(&o.sound)?, aim, height: o.height.map(|h| h.clamp(720, 2160)), effort: o.effort.min(3) })
+    Ok(Wish { sound: crate::sound(&o.sound)?, aim, height: o.height.map(|h| h.clamp(720, 2160)), effort: o.effort.min(3), plain: o.plain })
 }
 
 fn describe(p: &Path) -> Entry {

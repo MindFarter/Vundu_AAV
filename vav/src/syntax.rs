@@ -28,7 +28,10 @@ const SOME: usize = LAST_BIT + 22; // 2 x 4 sizes x 4 places x 5
 const MORE: usize = SOME + 160; // 2 x 2 places x 7 x 2
 const LOTS: usize = MORE + 56; // 2 x 7
 pub const POLISH: usize = LOTS + 14;
-pub const CHANCES: usize = POLISH + 3 + 6 * 9;
+/// Films from before 0.0.6 end here.
+pub const OLD_CHANCES: usize = POLISH + 3 + 6 * 9;
+const TINT: usize = OLD_CHANCES; // yes or no, then 2 colours x 10
+pub const CHANCES: usize = TINT + 21;
 
 pub const MERGES: usize = 5;
 pub const BIG: usize = 64;
@@ -41,6 +44,8 @@ pub struct Block {
     pub mode: u8,
     pub merge: Option<u8>,
     pub motion: Motion,
+    /// How strongly each colour follows the brightness, or None for an ordinary guess.
+    pub tint: Option<[i8; 2]>,
     pub near: [u8; 2],
     pub mvd: [Mv; 2],
     pub tiny: bool,
@@ -51,7 +56,7 @@ pub struct Block {
 
 impl Default for Block {
     fn default() -> Self {
-        Block { skip: false, intra: false, mode: 0, merge: None, motion: Motion::default(), near: [0; 2], mvd: [Mv::default(); 2], tiny: false, levels: Default::default(), ends: [[0; 4]; 3] }
+        Block { skip: false, intra: false, mode: 0, merge: None, motion: Motion::default(), tint: None, near: [0; 2], mvd: [Mv::default(); 2], tiny: false, levels: Default::default(), ends: [[0; 4]; 3] }
     }
 }
 
@@ -66,11 +71,12 @@ pub struct Around {
     pub split: usize,
     pub skip: usize,
     pub intra: usize,
+    pub formulas: bool,
 }
 
 pub fn around(w: &Work, x: usize, y: usize, lg: u32) -> Around {
     let (x, y) = (x as i32, y as i32);
-    let mut a = Around { split: 0, skip: 0, intra: 0 };
+    let mut a = Around { split: 0, skip: 0, intra: 0, formulas: w.formulas };
     for p in [w.part(x - 1, y), w.part(x, y - 1)].into_iter().flatten() {
         a.split += (p.size < lg as u8) as usize;
         a.skip += p.skip as usize;
@@ -293,6 +299,40 @@ pub fn write_block(s: &mut impl Sink, b: &Block, a: &Around, likely: &[u8; 3], n
         s.bit(FILLED + ts * 2 + b.intra as usize, b.ends[0][i] > 0);
         write_levels(s, &b.levels[0][i * t * t..], t, b.ends[0][i] as usize, 0);
     }
+    if a.formulas && b.intra {
+        write_tint(s, b.tint);
+    }
+    for c in 1..3 {
+        s.bit(FILLED + 8 + (c - 1) * (1 + (b.ends[1][0] > 0) as usize), b.ends[c][0] > 0);
+        write_levels(s, &b.levels[c], n / 2, b.ends[c][0] as usize, 1);
+    }
+}
+
+/// A small number: is it nothing, which side of nothing, then a yes for each step away from it. At most 31.
+fn write_small(s: &mut impl Sink, c: usize, v: i8) {
+    let m = v.unsigned_abs() as usize;
+    s.bit(c, m == 0);
+    if m > 0 {
+        s.bit(c + 1, v < 0);
+        for i in 1..31 {
+            s.bit(c + 1 + i.min(8), m > i);
+            if m <= i {
+                break;
+            }
+        }
+    }
+}
+
+pub fn write_tint(s: &mut impl Sink, tint: Option<[i8; 2]>) {
+    s.bit(TINT, tint.is_some());
+    if let Some(t) = tint {
+        write_small(s, TINT + 1, t[0]);
+        write_small(s, TINT + 11, t[1]);
+    }
+}
+
+/// What the colour detail costs, for choosing between two ways to guess colour.
+pub fn write_colour(s: &mut impl Sink, b: &Block, n: usize) {
     for c in 1..3 {
         s.bit(FILLED + 8 + (c - 1) * (1 + (b.ends[1][0] > 0) as usize), b.ends[c][0] > 0);
         write_levels(s, &b.levels[c], n / 2, b.ends[c][0] as usize, 1);
@@ -420,6 +460,8 @@ pub fn write_polish(s: &mut impl Sink, v: &[i32; TAPS]) {
 pub struct Input<'a> {
     pub r: Reader<'a>,
     pub c: &'a mut [Chance],
+    /// Room for `levels`.
+    pub mag: [u8; 34 * 34],
 }
 
 impl Input<'_> {
@@ -482,6 +524,17 @@ impl Input<'_> {
         }
         Mv { x: out[0], y: out[1] }
     }
+    fn small(&mut self, c: usize) -> i8 {
+        if self.bit(c) {
+            return 0;
+        }
+        let minus = self.bit(c + 1);
+        let mut m = 1;
+        while m < 31 && self.bit(c + 1 + m.min(8)) {
+            m += 1;
+        }
+        if minus { -(m as i8) } else { m as i8 }
+    }
     fn merge(&mut self) -> usize {
         (0..MERGES - 1).find(|&i| self.bit(MERGE_AT + i)).unwrap_or(MERGES - 1)
     }
@@ -494,6 +547,7 @@ impl Input<'_> {
         b.tiny = false;
         b.ends = [[0; 4]; 3];
         b.motion = Motion::default();
+        b.tint = None;
         if refs > 0 {
             if self.bit(SKIP + a.skip) {
                 b.skip = true;
@@ -543,6 +597,9 @@ impl Input<'_> {
                 b.ends[0][i] = self.levels(&mut b.levels[0][i * t * t..], t, 0);
             }
         }
+        if w.formulas && b.intra && self.bit(TINT) {
+            b.tint = Some([self.small(TINT + 1), self.small(TINT + 11)]);
+        }
         for c in 1..3 {
             if self.bit(FILLED + 8 + (c - 1) * (1 + (b.ends[1][0] > 0) as usize)) {
                 b.levels[c].clear();
@@ -568,10 +625,10 @@ impl Input<'_> {
         }
         let end = end.min(n * n);
         let scan = &tables().scan[sz];
-        let mut mag = [0u8; 34 * 34];
+        self.mag[..(n + 2) * (n + 2)].fill(0);
         for i in (0..end).rev() {
             let pos = scan[i] as usize;
-            let near = neighbours(&mag, n, pos);
+            let near = neighbours(&self.mag, n, pos);
             if i + 1 != end && !self.bit(some_at(kind, sz, n, pos, near)) {
                 continue;
             }
@@ -594,7 +651,7 @@ impl Input<'_> {
                     }
                 }
             }
-            mag[pos / n * (n + 2) + pos % n] = m.min(4) as u8;
+            self.mag[pos / n * (n + 2) + pos % n] = m.min(4) as u8;
             let v = m.min(32767) as i32;
             out[pos] = if self.r.raw(1) != 0 { -v } else { v } as i16;
         }

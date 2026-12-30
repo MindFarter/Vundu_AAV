@@ -31,6 +31,7 @@ function go(to) {
   $$("main > section").forEach(s => { s.hidden = s.id !== to; });
   $$("nav button").forEach(b => { if (b.dataset.to === to) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
   if (location.hash.slice(1) !== to) history.pushState(null, "", "#" + to);
+  if (to === "music") window.openEditor?.();
   if (to === "player") preview(); else $("#look aav-player").pause();
   scrollTo(0, 0);
 }
@@ -124,7 +125,9 @@ async function send(file, told, gone = () => false) {
 }
 
 const KINDS = { video: /\.(mp4|mkv|mov|avi|webm|m4v|ts|m2ts|mpe?g|wmv|flv|ogv|3gp|vob|mts)$/i, music: /\.(mp3|flac|wav|ogg|opus|m4a|aac|wma|aiff)$/i, picture: /\.(jpe?g|png|webp|bmp)$/i };
+KINDS.scene = new RegExp(KINDS.video.source + "|" + KINDS.picture.source, "i");
 const ACCEPT = { video: "video/*,.mkv,.avi,.ts,.m2ts,.vob,.flv,.wmv", music: "audio/*,.flac,.opus,.m4a", picture: "image/*" };
+ACCEPT.scene = ACCEPT.picture + "," + ACCEPT.video;
 const taken = {};
 /** Fills a drop area: files from this device, from the videos folder, or by path on your own computer. */
 function chooser(d) {
@@ -133,7 +136,7 @@ function chooser(d) {
   const row = el("div", { className: "row" }, el("label", { className: "pick hot" }, many ? "Choose files" : "Choose a file", input), el("button", { type: "button", textContent: "From the videos folder", onclick: e => doing(e.target, () => folder(kind, many, got)) }));
   d.append(row);
   if (me.local) {
-    const path = el("input", { placeholder: "Or type where it is, such as /home/me/Videos/" + { video: "film.mp4", music: "song.mp3", picture: "cover.jpg" }[kind], ariaLabel: "Path of the file" });
+    const path = el("input", { placeholder: "Or type where it is, such as /home/me/Videos/" + { video: "film.mp4", music: "song.mp3", picture: "cover.jpg", scene: "clip.mp4" }[kind], ariaLabel: "Path of the file" });
     d.append(el("form", { className: "row", style: "width:min(100%,560px);flex-wrap:nowrap", onsubmit: e => { e.preventDefault(); if (path.value.trim()) got([{ from: { path: path.value.trim() }, name: path.value.trim() }]); path.value = ""; } }, path, el("button", { textContent: "Use" })));
   }
   d.ondragover = e => { e.preventDefault(); d.classList.add("over"); }; d.ondragleave = () => d.classList.remove("over");
@@ -161,7 +164,7 @@ function take(p, list, done, thumb) {
       if (p.file) { p.from = await send(p.file, v => { bar.value = v; note.textContent = v < 1 ? `Sending ${Math.round(v * 100)}%` : "Looking"; }, () => p.gone); bar.remove(); }
       if (p.gone) return;
       if (!thumb) { p.is = await api("/api/look", p.from); }
-      note.textContent = p.is ? [p.is.seconds && clock(p.is.seconds), p.is.kind === "music" && heard(p.is), p.is.kind === "video" && `${p.is.w}x${p.is.h}`, p.is.hdr && "HDR", MB(p.is.bytes), p.is.subtitles && `subtitles: ${p.is.subtitles}`, p.is.chapters && `chapters: ${p.is.chapters}`].filter(Boolean).join(", ") : "";
+      note.textContent = p.is ? [p.is.seconds && clock(p.is.seconds), p.is.kind === "music" && heard(p.is.tracks[0]), p.is.kind === "video" && `${p.is.w}x${p.is.h}`, p.is.hdr && "HDR", MB(p.is.bytes), p.is.kind === "video" && p.is.tracks.length > 1 && `sound tracks: ${p.is.tracks.length}`, p.is.subtitles && `subtitles: ${p.is.subtitles}`, p.is.chapters && `chapters: ${p.is.chapters}`].filter(Boolean).join(", ") : "";
       p.ok = true;
     } catch (e) { if (!p.gone) { bar.remove(); note.textContent = e.message; note.className = "bad small"; } }
     if (!p.gone) done(p);
@@ -169,13 +172,6 @@ function take(p, list, done, thumb) {
 }
 
 const heard = s => s.codec.replace(/^pcm_.*/, "WAV").replace(/_.*/, "").toUpperCase() + (s.whole ? `, ${s.deep ? 24 : 16}-bit, ${s.hz / 1000} kHz` : "");
-/** What the choice of sound means for this very song. */
-function tellSound() {
-  const f = songForm, s = song?.ok && song.is, v = value(f, "sound"), same = s && ["mp3", "opus"].includes(s.codec);
-  $(".heard", f).textContent = !s ? "" : v !== "lossless" ? `About ${MB(v * 125 * s.seconds)} of sound.${s.whole ? "" : ` Your song is already an ${heard(s)}, so Lossless keeps it closest to how it is now.`}`
-    : same ? `Your ${heard(s)} goes in exactly as it is, ${MB(s.bytes)}. Nothing is lost.` : s.whole ? `Every sample is kept: ${heard(s)}. The file will be several times bigger than at 320 kbps.` : "Nothing more is lost, but the file will be much bigger than your song. 320 kbps sounds the same.";
-}
-
 /* ---- Making a film ---- */
 let films = [];
 const filmForm = $("#film form"), value = (f, k) => f.elements[k].value.trim();
@@ -185,6 +181,10 @@ function changedFilms() {
   f.hidden = !ok.length; $$(".one", f).forEach(l => { l.hidden = films.length > 1; });
   $("button.hot", f).textContent = ok.length > 1 ? `Make ${ok.length} films` : "Make the film";
   if (films.length === 1 && ok.length && f.of !== ok[0]) { f.of = ok[0]; const t = ok[0].is.tags || {}; f.elements.title.value = t.title || tidy(ok[0].name); for (const k of ["artist", "year", "description"]) f.elements[k].value = t[k] || ""; }
+  $(".hdr", f).hidden = !ok.some(p => p.is.hdr);
+  // Only one film at a time can have its sound tracks chosen: another film's are in another order.
+  const many = ok.length === 1 && films.length === 1 && ok[0].is.tracks.length > 1, box = $(".tracks", f); box.hidden = !many;
+  if (many && box.of !== ok[0]) { box.of = ok[0]; $(".list", box).replaceChildren(...ok[0].is.tracks.map((t, i) => el("label", { className: "tick" }, el("input", { type: "checkbox", name: "track", value: i, checked: !i }), [t.label || tongue(t.lang) || `Sound track ${i + 1}`, t.label && tongue(t.lang), heard(t)].filter(Boolean).join(", ")))); }
   const tall = Math.max(0, ...ok.map(p => Math.max(p.is.h, p.is.w * 9 / 16)));
   $$("[name=height] option", f).forEach(o => { o.disabled = !!o.value && +o.value > 720 && +o.value > tall * 1.05; if (o.disabled && o.selected) f.elements.height.value = ""; });
   guess();
@@ -193,8 +193,9 @@ function filmOrder(p, one) {
   const f = filmForm, q = value(f, "quality"), d = {};
   if (one) for (const k of ["title", "artist", "year", "description"]) d[k] = value(f, k);
   else d.title = p.is.tags?.title || tidy(p.name);
-  return { from: p.from, pictures: null, quality: q === "size" ? "good" : q, mb: q === "size" ? +value(f, "mb") : null, height: +value(f, "height") || null, effort: +value(f, "effort"), sound: value(f, "sound"), details: d };
+  return { from: p.from, pictures: null, quality: q === "size" ? "good" : q, mb: q === "size" ? +value(f, "mb") : null, height: +value(f, "height") || null, effort: +value(f, "effort"), sound: value(f, "sound"), details: d, plain: value(f, "plain") === "yes", tracks: $(".tracks", f).hidden ? [] : $$(".tracks input:checked", f).map(i => +i.value) };
 }
+const tongue = c => { try { return c ? new Intl.DisplayNames(["en"], { type: "language" }).of(c) : ""; } catch { return c; } };
 let asked = 0, wait;
 function guess() {
   const f = filmForm, t = $(".time", f), ok = films.filter(p => p.ok), n = ++asked;
@@ -211,38 +212,19 @@ function guess() {
       const time = t.textContent; t.textContent = time + " Trying short pieces to see how big it will be…";
       try {
         const e = await api("/api/expect", filmOrder(ok[0], false)); if (n !== asked) return;
-        t.textContent = `${time} The film should be about ${MB(e.bytes)}${value(f, "sound") === "lossless" ? ", and the lossless sound on top" : ""}. Your video is ${MB(ok[0].is.bytes)}.`;
+        t.textContent = `${time} The film should be about ${MB(e.bytes)}${value(f, "sound") === "lossless" ? `, plus roughly ${MB(ok[0].is.seconds * 5e4)} to ${MB(ok[0].is.seconds * 1e5)} more for the lossless sound` : ""}. Your video is ${MB(ok[0].is.bytes)}.`;
       } catch { if (n === asked) t.textContent = time; }
     } catch (e) { if (n === asked) t.textContent = ""; }
   }, 500);
 }
-filmForm.onchange = e => { if (["height", "quality", "effort", "sound"].includes(e.target.name)) guess(); };
+filmForm.onchange = e => { if (["height", "quality", "effort", "sound", "plain", "track"].includes(e.target.name)) guess(); };
 filmForm.onsubmit = e => { e.preventDefault(); doing($("button.hot", filmForm), async () => {
   const ok = films.filter(p => p.ok), one = films.length === 1;
   for (const p of ok) { if (p.is.kind === "vav") await api("/api/import", p.from); else await api("/api/make", filmOrder(p, one)); p.drop(); }
   filmForm.of = null; await look(); go("library");
 }); };
 
-/* ---- Making a music video ---- */
-let song = null, pictures = [];
-const songForm = $("#music form");
-taken.music = ([p]) => { if (!p) return; song?.drop(); song = p; take(p, $("#music .song"), changedSong); };
-taken.picture = l => l.forEach(p => { pictures.push(p); take(p, $("#music .pictures"), changedSong, true); const s = $(".side", p.row);
-  p.seconds = el("input", { type: "number", min: 0, step: "any", placeholder: "Shared", ariaLabel: "Seconds for this picture", style: "width:100px" });
-  const move = by => { const i = pictures.indexOf(p), j = i + by; if (!(j in pictures)) return; pictures.splice(i, 1); pictures.splice(j, 0, p); $("#music .pictures").append(...pictures.map(q => q.row)); };
-  s.prepend(p.seconds, el("button", { type: "button", className: "quiet", textContent: "↑", ariaLabel: "Earlier", onclick: () => move(-1) }), el("button", { type: "button", className: "quiet", textContent: "↓", ariaLabel: "Later", onclick: () => move(1) })); });
-function changedSong(p) {
-  if (song?.gone) song = null; pictures = pictures.filter(p => !p.gone);
-  if (p === song && song?.ok) { const t = song.is.tags || {}; songForm.elements.title.value = t.title || tidy(song.name); for (const k of ["artist", "album", "year"]) songForm.elements[k].value = t[k] || ""; }
-  tellSound();
-  $("button.hot", songForm).disabled = !song?.ok || !pictures.length || pictures.some(p => !p.ok);
-}
-songForm.onchange = tellSound;
-songForm.onsubmit = e => { e.preventDefault(); const f = songForm; doing($("button.hot", f), async () => {
-  const d = { kind: "music" }; for (const k of ["title", "artist", "album", "year"]) d[k] = value(f, k);
-  await api("/api/make", { from: song.from, pictures: pictures.map(p => ({ from: p.from, seconds: +p.seconds.value || 0 })), fade: f.elements.fade.checked, shape: value(f, "shape"), height: +value(f, "height"), quality: value(f, "quality"), effort: 0, sound: value(f, "sound"), details: d });
-  [song, ...pictures].forEach(p => p.drop()); f.reset(); await look(); go("library");
-}).then(() => changedSong()); };
+$("#addversion").onchange = e => { taken.version([...e.target.files].map(file => ({ file, name: file.name }))); e.target.value = ""; };
 
 /* ---- The library ---- */
 const PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg>';
@@ -290,7 +272,7 @@ async function about(f) {
   const { details: x, entry: n } = await api(`/api/film/${f.id}`), d = $("#about"), form = $("form", d), url = `/api/film/${f.id}`;
   for (const k of ["title", "artist", "album", "year", "genre", "description"]) form.elements[k].value = x[k] || (k === "title" ? n.title : "");
   form.elements.chapters.value = (x.chapters || []).map(c => clock(c.at) + " " + c.title).join("\n");
-  $(".facts", d).textContent = [`${n.w}x${n.h}`, clock(n.seconds), MB(n.bytes), n.old ? `it was ${MB(n.old)}` : "", n.took > 60 ? `took ${long(n.took)} to make` : "", x.sound, n.note].filter(Boolean).join(", ");
+  $(".facts", d).textContent = [`${n.w}x${n.h}`, clock(n.seconds), MB(n.bytes), n.old ? `it was ${MB(n.old)}` : "", n.took > 60 ? `took ${long(n.took)} to make` : "", x.sound, x.sounds?.length > 1 && `${x.sounds.length} sound tracks`, x.colour, n.note].filter(Boolean).join(", ");
   $(".subs", d).replaceChildren(...(x.subtitles || []).map((s, i) => el("div", { className: "item" }, el("span"), el("span", { className: "name", textContent: s.label || s.lang || `Subtitles ${i + 1}` }), el("button", { type: "button", className: "quiet", textContent: "Remove", onclick: e => doing(e.target, async () => { await api(`${url}/subtitles/${i}`, undefined, "DELETE"); await about(f); }) }))));
   form.onsubmit = e => { e.preventDefault(); doing($("button.hot", form), async () => {
     const o = {}; for (const k of ["title", "artist", "album", "year", "genre", "description"]) o[k] = value(form, k);

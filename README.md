@@ -4,7 +4,7 @@ A new, open video format for everyone. Make films and music videos, keep them in
 
 - **`.vav`** is the format: Vundu Audio Video.
 - **Vundu_AAV** makes the films and keeps your library. It runs on your computer, or on a server online.
-- **AAV Player** plays them in any modern web browser. Build your own, with your name and colours.
+- **AAV Player** plays them in any modern web browser, and on Android phones. Build your own, with your name and colours.
 
 Everything here is free and open source, for any use. Please take it, build on it and help make it better.
 
@@ -25,7 +25,9 @@ The film in the pictures, and in `player/demo.vav`, is Big Buck Bunny, (c) 2008 
 - [Make a music video](#make-a-music-video)
 - [Build a player](#build-a-player)
 - [Watch a film](#watch-a-film)
+- [Watch on Android](#watch-on-android)
 - [Signing in](#signing-in)
+- [Tested with whole films](#tested-with-whole-films)
 - [How good is it?](#how-good-is-it)
 - [How it works](#how-it-works)
 - [Command line](#command-line)
@@ -104,10 +106,14 @@ Your browser opens at `http://localhost:8570`. There is no password, because not
 
 | Setting | What it does |
 | --- | --- |
-| Picture size | 720p, 1080p, 2K (1440p) or 4K (2160p). **Chosen for you** keeps the original size, or picks one that suits the file size you typed. It never makes a small picture bigger |
+| Picture size | 720p, 1080p, 2K (1440p) or 4K (2160p). **For phones, choose 720p**. **Chosen for you** keeps the original size, or picks one that suits the file size you typed. It never makes a small picture bigger |
 | Quality | **Good** suits most films, and makes them about two thirds of the original size or less. **Best** keeps more. None of them makes a film bigger than the original. **Fit a file size** tries short pieces of the film first, to find the best quality that fits |
 | Sound | 192, 256 or 320 kbps, or **Lossless**. **Chosen for you** is 128 kbps |
+| Colour | Only for HDR videos. **Keep the HDR**, or change it to ordinary colour |
+| Sound tracks | Only for videos with more than one, such as other languages. Tick the ones to keep. Each adds about 58 MB an hour at 128 kbps |
 | Time spent | **Quick** is fastest. **Normal** makes files about a tenth smaller. **Thorough** and **Slowest** save a little more |
+
+**HDR** films (HDR10 and HLG) keep all their colours and brightness, with 10 bits. On an ordinary screen the player brings them down softly. On an HDR screen it shows the full brightness, in browsers that can, such as Chrome. HDR10+ and Dolby Vision films play as plain HDR10 when they have it inside.
 
 Films wait in a queue and are made one at a time. You can close the page: the server keeps working.
 
@@ -126,19 +132,48 @@ Making a film is hard work, and a whole film can take hours or even days. As a g
 | 2K | 3 | 16 hours |
 | 4K | 1.3 | a day and a half |
 
-On an i7 about ten years old, with 8 threads, the page expected 4 hours 45 minutes for a film of 1 hour 36 minutes at 1080p, on **Normal**.
+These are from version 0.0.5. Version 0.0.6 is about a quarter quicker with **Quick**, and two fifths quicker with **Normal**.
+
+On an i7 about ten years old, with 8 threads, version 0.0.5 expected 4 hours 45 minutes for a film of 1 hour 36 minutes at 1080p, on **Normal**. Version 0.0.7 made a film of 1 hour 38 minutes in **1 hour 32 minutes**, at 720p with **Tiny file**.
 
 More cores and newer processors make it much faster, because each core works on its own part of the film. Choosing 720p is the easiest way to save time.
 
 ## Make a music video
 
-![Making a music video](docs/music.png)
+![The music video editor](docs/music.png)
 
-1. Open **Make a music video**, and add a song.
-2. Add the album cover, or as many pictures as you like. They share the length of the song. To choose for yourself, type the seconds for a picture. The arrows change their order.
-3. Choose the shape: wide for screens, square, or tall for phones.
+A small editor for musicians. Your song is on top, and your pictures and video clips go along under it.
 
-A picture that does not fill the shape gets a soft copy of itself behind it.
+1. Open **Make a music video**, and add your song.
+2. Drop in pictures and clips, as many as you like. They share the length of the song by themselves.
+3. Press **Play** to see it at once, before anything is made.
+4. Change what you like, then press **Make the music video**.
+
+**In a hurry?** Press **Make it** beside **Make it for me**. It listens for the beat, and changes picture every 2, 4, 8 or 16 beats until the song ends. Clips carry on from where they were last seen. If you do not like it, press **Undo**.
+
+| To do this | Do this |
+| --- | --- |
+| Change the order | Drag a picture or clip along the line |
+| Make one longer or shorter | Drag its right edge, or type the seconds |
+| Start a clip later | Drag its left edge, or type where to start |
+| Cut one in two | Click the song where the cut should be, then **Cut here** |
+| Take out the middle of a clip | Cut on both sides of it, then **Remove** the piece |
+| Make a picture move | Choose **Slowly closer** or **Slowly away** |
+| Choose how one turns into the next | Beside **Transitions**, choose one for all of them. To change only one, click the round mark where two meet |
+| Fill the whole screen | Choose **Fill the screen**. The edges are cut off. Otherwise all of it is seen, over a soft copy of itself |
+| Look closer at the line | **+** and **−** |
+
+**Transitions** (new in v0.0.7): Fade, Fade through black, Flip, Zoom in and out, Zoom out and in, Slide, or None. Each takes 0.2 to 3 seconds, and never more than half of the picture or clip it leads to. The editor plays one as soon as you choose it. A clip shown to its very end holds its last picture while it goes away. For a clip that loops, choose **None** between its copies, and the join cannot be seen.
+
+**Cut on the beat** makes edges stick to the beat while you drag. Turn it off to put them anywhere. If your pictures end before the song, they start again from the first one, so the screen is never empty.
+
+Keys: space plays, S cuts, Delete removes, Ctrl+Z undoes. The arrows go from one to the next, and Shift with an arrow moves it.
+
+**Nothing is lost.** The editor keeps your work on the server, also when you close the page. After you make the video it stays there, so you can change it and make it again. **Start a new one** clears it. Your own files are never changed, and the sound of clips is left out: only your song is heard.
+
+Some clips cannot be played by every browser, such as `.mkv`. The editor then shows still pictures from them. The finished video is not affected.
+
+**Other versions of the song.** Add an instrumental, a live take or another language, and people can change to it in the player.
 
 **Choose the sound:**
 
@@ -151,7 +186,9 @@ A picture that does not fill the shape gets a soft copy of itself behind it.
 
 The first three are [Opus](https://opus-codec.org), which can come out a little bigger or smaller than the number. Lossless is [FLAC](https://xiph.org/flac/). If your song is already an MP3 or Opus file, Lossless puts it in exactly as it is, at the same size.
 
-The pictures take very little room. In a test, a 42 MB WAV with an album cover at 1080p became an 18 MB music video, and the picture was less than 0.1 MB of it. When the sound was taken out again, every sample was the same.
+Still pictures take very little room. In a test, a 42 MB WAV with an album cover at 1080p became an 18 MB music video, and the picture was less than 0.1 MB of it. When the sound was taken out again, every sample was the same. Clips and moving pictures take more.
+
+**To put it on your own website:** make the video, [build a player](#build-a-player) with your name and colours, choose **JavaScript**, and put both on your site.
 
 ## Build a player
 
@@ -164,7 +201,7 @@ Choose a name, a logo, your colours, the language and which buttons to show. The
 | **Web page** | One HTML file | Open it on any computer and drop films in. It works without the internet |
 | **Python 3** | One Python file | Put it beside your films and run `python3 My_Player.py`. It needs nothing else |
 | **JavaScript** | A zip with the player and an example page | Put it on your own website |
-| **Android** | A zip with a project | Open it in [Android Studio](https://developer.android.com/studio) and press **Run** |
+| **Android** | A zip with a project | Open it in [Android Studio](https://developer.android.com/studio) and press **Run**. Or use [the ready-made app](#watch-on-android) |
 
 **Open films with a double click (Linux).** Your computer does not know `.vav` yet, so it may call a film a "binary file". The film is fine. Build a **Python 3** player, then run this once, in the folder where you saved it:
 
@@ -192,7 +229,7 @@ Press a film in your library, or open a player you built. There is also a ready 
 | M | Sound off and on |
 | F, or double click | Full screen |
 
-Speed, subtitles, chapters and playing again are behind the cog. You can add a `.srt` or `.vtt` file there too.
+Speed, sound tracks, subtitles, chapters and playing again are behind the cog. You can add a `.srt` or `.vtt` file there too.
 
 **On your own web page:**
 
@@ -213,7 +250,39 @@ p.config = { accent: "#33aaff", lang: "fr", show: { speed: false } };
 p.addEventListener("ended", () => console.log("The end"));
 ```
 
-Also there: `pause()`, `duration`, `paused`, `volume`, `muted`, `loop`, `videoWidth`, `videoHeight`, `details`, `cover`, `subtitles(number)`, `addSubtitles(text, name)`, `next()`, `previous()`, `go(number)`, `fullscreen()`, `close()`, the `autoplay` attribute, and the `loadedmetadata`, `timeupdate`, `change` and `error` events. Your web server should allow *range requests*, as nearly all do.
+Also there: `pause()`, `duration`, `paused`, `volume`, `muted`, `loop`, `videoWidth`, `videoHeight`, `details`, `cover`, `soundTracks`, `soundTrack(number)`, `subtitles(number)`, `addSubtitles(text, name)`, `next()`, `previous()`, `go(number)`, `fullscreen()`, `close()`, the `autoplay` attribute, and the `loadedmetadata`, `timeupdate`, `change` and `error` events. Your web server should allow *range requests*, as nearly all do.
+
+## Watch on Android
+
+The app is ready to install: **[AAV_Player_v0.0.4.apk](android/AAV_Player_v0.0.4.apk)**, for Android 8 or newer. It is 125 KB, asks for no permissions and never goes online.
+
+1. Open the link on your phone and press the **download** button.
+2. Tap the file. If Android asks, allow your browser to install apps.
+3. Copy a `.vav` film to the phone.
+4. Open **AAV Player**, tap **Open films** and choose it.
+
+**Make phone films at 720p.** See [the test below](#tested-with-whole-films) for the difference it makes.
+
+If the phone cannot keep up, the app leaves some pictures out. The sound always plays on.
+
+## Tested with whole films
+
+Real films, made and watched by the owner. The computer has an Intel i7-4790S from 2014 and 16 GB of memory. The phone is a Nokia C21, a basic phone from 2022 with a 1600x720 screen.
+
+| Film | Original | Settings | `.vav` | Result |
+| --- | --- | --- | --- | --- |
+| 1 h 36 min | 3.98 GB | 1080p, to fit a size | **552 MB** | In a browser: in sync to the end |
+| 1 h 38 min, nature | 2.77 GB | 1080p (1920x824), Tiny file | **489 MB** | In a browser: as good as the original. On the phone: jerky in fast scenes |
+| The same film | 2.77 GB | 720p (1280x550), Tiny file | **328 MB** | On the phone: smooth, also in fast scenes, with clear colours and sound |
+
+**So which size?**
+
+| To watch on | Make it at | Why |
+| --- | --- | --- |
+| A computer, in the browser | 1080p | The screen can show it, and the processor can keep up |
+| A phone, above all an older one | 720p | Less than half the work. A 720p screen cannot show more anyway, and the file is smaller |
+
+Google Play Protect checked the app when it was installed, and found no problem. "As good as the original" is what the owner saw, not a measurement. For measurements, see [How good is it?](#how-good-is-it)
 
 ## Signing in
 
@@ -264,8 +333,9 @@ The smaller pictures were four clips of 96 pictures each (a cartoon, a bird, an 
 1. **Big blocks that split.** The picture is cut into 64x64 blocks. Still sky stays one block. Faces and edges split down to 8x8.
 2. **Keep it, move it, or send it.** Most of a picture is already in the one before. A block that did not change costs almost nothing. One that moved only stores where it came from.
 3. **Guess, and store the surprises.** The encoder and the player make the same guesses. Only what they got wrong is stored, and the guesses learn as the film plays.
-4. **Polish.** The encoder compares each finished picture with the original, and stores a tiny correction for smooth, busy and edge areas.
-5. **More shades.** Colour has 10 bits inside, where most video has 8. This helps skies and dark scenes.
+4. **Let a formula try.** Where something new appears, its colour often follows its brightness. The encoder also tries a small formula that draws the colour from the brightness, and keeps whichever way is smaller.
+5. **Polish.** The encoder compares each finished picture with the original, and stores a tiny correction for smooth, busy and edge areas.
+6. **More shades.** Colour has 10 bits inside, where most video has 8. This helps skies and dark scenes.
 
 The first three ideas come from the animation format in [ESP_Media_Encoder](https://github.com/MindFarter/ESP_Media_Encoder), grown up for full-size films. The full details are in [docs/FORMAT.md](docs/FORMAT.md).
 
@@ -277,6 +347,8 @@ Many of these methods are well known from other video formats, such as H.265 and
 target/release/vundu-aav encode film.mp4                        # quality Good
 target/release/vundu-aav encode film.mp4 small.vav --size 900M
 target/release/vundu-aav encode film.mp4 --quality best --height 1080 --effort 0
+target/release/vundu-aav encode film.mkv --tracks 1,3          # keep two of its sound tracks
+target/release/vundu-aav encode film.mkv --no-hdr              # change HDR to ordinary colour
 target/release/vundu-aav music song.wav cover.jpg second.jpg --sound lossless
 target/release/vundu-aav info film.vav
 target/release/vundu-aav decode film.vav - | ffmpeg -i - film.mp4   # pictures only
@@ -287,21 +359,23 @@ target/release/vundu-aav --help
 
 - Only AAV Player plays `.vav`. VLC and televisions do not know it.
 - **Playing needs a quick processor too.** 720p is comfortable on most computers. 1080p needs a fairly quick one with four cores or more. 4K needs a fast one with about eight cores: one core of a slow 2.1 GHz server managed 76 pictures a second at 720p, 30 at 1080p, 15 at 2K and 6 at 4K, and most films need 24.
-- 10-bit videos are brought down to 8 bits, and HDR to ordinary colour.
-- One sound track, in stereo. Lossless keeps surround. Up to 60 pictures a second.
-- The sound is fetched before a film starts, so a long film with lossless sound is slow to open over the internet. Music videos are fine.
+- Films made with 0.0.6 need a player from 0.0.6 or newer, so **build your players again**. Older films play in both.
+- HDR has been checked with test films on an ordinary screen. It has not been seen on a real HDR screen yet.
+- Sound is stereo. Lossless keeps surround. Up to 60 pictures a second.
+- The editor has one line of pictures, and keeps one music video at a time. Finding the beat works best with drums. It can be wrong with quiet or free music.
+- A sound track is fetched before it starts, so a long film with lossless sound is slow to open over the internet. Music videos are fine.
 - Subtitles have to be text. Picture subtitles from discs are left out.
 - One owner for each server. There are no accounts for other people yet.
-- The Android project compiles, but has not been tried on a phone yet. If you try it, please say how it went.
+- The Android app has been tried on one phone, a Nokia C21. If you try it on another, please say how it went.
 - It has been tested in Chromium and Opera on Linux. Firefox, Safari, Windows and macOS have not been tried yet.
-- Only one whole film has been made so far: 1 hour 36 minutes at 1080p. A 3.98 GB video became 552 MB, and it stayed in sync.
+- Only two whole films have been made so far. See [Tested with whole films](#tested-with-whole-films).
 - No patent search has been made. Video formats are a busy area for patents, so take advice before building a business on it.
 
 ## What comes next
 
-- **Faster**, in the encoder first.
-- **Formula blocks.** Some researchers train a tiny formula to draw each picture ([Cool-chic](https://github.com/Orange-OpenSource/Cool-Chic) is one). The plan is to let formulas compete for each block: the encoder tries both ways, and the smaller one wins.
-- More sound tracks and HDR.
+- **Faster still**, in the encoder and in the player.
+- **More formulas.** The first one is in: colour from brightness, which makes films up to 1% smaller. A second one, for zooms and turns, was built and tested for 0.0.6. It saved too little for the time it took, so it was left out. Next are tiny trained formulas that draw a whole block, the idea behind [Cool-chic](https://github.com/Orange-OpenSource/Cool-Chic). Each one has to earn its place.
+- **Words on music videos**, such as the title and the lyrics.
 
 Ideas, tests and code are all welcome.
 
@@ -312,7 +386,7 @@ Ideas, tests and code are all welcome.
 | Part | Folder | What it does |
 | --- | --- | --- |
 | The format | `vav` | Makes and reads `.vav`. The encoder and every player share this code |
-| The app | `app` | Makes films with FFmpeg's help, keeps the library, signs you in, and builds players |
+| The app | `app` | Makes films with FFmpeg's help, holds the music video editor, keeps the library, signs you in, and builds players |
 | AAV Player | `player` | The decoder, built for browsers, with the controls around it |
 | Tests | `tests`, `vav/src/encoder.rs` | Check that players show exactly what the encoder saw, use the whole app in a browser, and score it against other formats |
 
@@ -330,7 +404,9 @@ For the full map you can click through, download [docs/floorplan.html](docs/floo
 | The film looks softer than the original | The original was already packed small, and this one is smaller still. Choose **Best** |
 | My computer calls the film a binary file | See [Build a player](#build-a-player): one command teaches it what `.vav` is |
 | "The picture is rough" | The size was too small for the length. Choose a bigger one |
-| It stops to load while playing | The film is too big for this computer. Make it again at 720p |
+| The picture is jerky, but the sound is fine | The film is too much work for this computer or phone. Make it again at 720p |
+| "This film needs a newer AAV Player" | The film was made with 0.0.6 or newer. Build your player again |
+| My clip shows as still pictures in the editor | This browser cannot play that kind of video. The finished video is not affected |
 | "This film was not finished" | The encoder was stopped before the end. Make it again |
 | Nothing plays from a file on a website | Check that the website sends the `.vav` file, and allows other sites if it is on a different one |
 
@@ -347,6 +423,7 @@ python3 tests/app.py                       # the whole app, in a real browser
 python3 tests/score.py film.mp4            # against H.264, H.265 and AV1
 rustup target add wasm32-unknown-unknown   # once
 player/build.sh                            # after changing the decoder or the player
+tests/android.py Player.zip out.apk KEY.jks  # an Android app from the project, without Android Studio
 node tests/browser.mjs film.vav            # the browser decoder against the app, picture by picture
 ```
 

@@ -142,11 +142,15 @@ pub fn taps(px: &[u16], o: usize, stride: usize, c: i32, t: usize, clip: i32) ->
     (a - c).clamp(-clip, clip) + (b - c).clamp(-clip, clip)
 }
 
-/// Sorts each 8x8 area by how much detail it has, and which way it runs. The picture must be padded.
-pub fn kinds(p: &Plane) -> Vec<u8> {
+/// Sorts each 8x8 area by how much detail it has, and which way it runs. Only in the 64x64 blocks that are on. The picture must be padded.
+pub fn kinds(p: &Plane, on: impl Fn(usize) -> bool) -> Vec<u8> {
     let mut out = Vec::with_capacity(p.w / 8 * (p.h / 8));
     for y in (0..p.h).step_by(8) {
         for x in (0..p.w).step_by(8) {
+            if !on(y / 64 * p.w.div_ceil(64) + x / 64) {
+                out.push(0);
+                continue;
+            }
             let (mut across, mut down) = (0i32, 0i32);
             for j in (0..8).step_by(2) {
                 let o = p.at(x, y + j);
@@ -169,6 +173,7 @@ pub fn kinds(p: &Plane) -> Vec<u8> {
 pub fn polish(from: &Plane, to: &mut Plane, kinds: &[u8], pol: &Polish, clip: i32, on: &[bool]) {
     let s = from.stride;
     let bw = from.w.div_ceil(64);
+    let near = clip as i16;
     for y in (0..from.h).step_by(8) {
         for x in (0..from.w).step_by(8) {
             let v = &pol.0[kinds[y / 8 * (from.w / 8) + x / 8] as usize];
@@ -188,8 +193,9 @@ pub fn polish(from: &Plane, to: &mut Plane, kinds: &[u8], pol: &Polish, clip: i3
                     let a: &[u16; 8] = from.px[oa..oa + 8].try_into().unwrap();
                     let b: &[u16; 8] = from.px[ob..ob + 8].try_into().unwrap();
                     for i in 0..8 {
-                        let m = c[i] as i32;
-                        acc[i] += v[t] * ((a[i] as i32 - m).clamp(-clip, clip) + (b[i] as i32 - m).clamp(-clip, clip));
+                        // These fit 16 bits, and saying so makes the sums quicker.
+                        let m = c[i] as i16;
+                        acc[i] += v[t] as i16 as i32 * ((a[i] as i16 - m).clamp(-near, near) + (b[i] as i16 - m).clamp(-near, near)) as i32;
                     }
                 }
                 let out: &mut [u16; 8] = (&mut to.px[o..o + 8]).try_into().unwrap();

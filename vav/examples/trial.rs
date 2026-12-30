@@ -9,7 +9,7 @@ fn main() {
     let mut raw = Vec::new();
     std::fs::File::open(&a[1]).unwrap().read_to_end(&mut raw).unwrap();
     let (y, c) = (w * h, w * h / 4);
-    let pics: Vec<Picture> = raw.chunks_exact(y + 2 * c).map(|f| Picture { planes: [f[..y].to_vec(), f[y..y + c].to_vec(), f[y + c..].to_vec()] }).collect();
+    let pics: Vec<Picture> = raw.chunks_exact(y + 2 * c).map(|f| Picture { planes: [f[..y].to_vec(), f[y..y + c].to_vec(), f[y + c..].to_vec()], deep: false }).collect();
     let t = std::time::Instant::now();
     let mut bytes = 0;
     let mut by = [0usize; 8];

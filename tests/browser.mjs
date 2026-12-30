@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 const root = new URL("..", import.meta.url).pathname, film = process.argv[2], d = readFileSync(film), v = new DataView(d.buffer, d.byteOffset);
 const m = (await WebAssembly.instantiate(readFileSync(root + "target/wasm32-unknown-unknown/release/vav.wasm"), {})).instance.exports;
 const y4m = execFileSync(root + "target/release/vundu-aav", ["decode", film, "-"], { maxBuffer: 2 ** 32 - 1 });
-const w = v.getUint16(8, true), h = v.getUint16(10, true), size = w * h * 1.5, at = Number(v.getBigUint64(24, true)), groups = v.getUint32(at + 4, true), p = m.vav_new(w, h);
+const w = v.getUint16(8, true), h = v.getUint16(10, true), deep = v.getUint8(5) > 0, size = w * h * 1.5 * (deep ? 2 : 1), at = Number(v.getBigUint64(24, true)), groups = v.getUint32(at + 4, true), p = m.vav_new(w, h, deep);
 let o = y4m.indexOf(10) + 1, n = 0, ms = 0;
 for (let i = 0; i < groups; i++) {
   const g = at + 8 + i * 24, from = Number(v.getBigUint64(g + 8, true)), len = v.getUint32(g + 16, true);

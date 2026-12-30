@@ -1,5 +1,37 @@
 # Changelog
 
+## v0.0.8 (2026-12-30)
+
+- **A ready-made Android app**, [`android/AAV_Player_v0.0.4.apk`](android/AAV_Player_v0.0.4.apk). It has been tested on a real phone.
+- **The sound no longer cuts in and out on phones and slow computers.** The player used to stop the sound to wait for pictures. Now the sound always plays on, and pictures are left out until it keeps up. Films need no change, only the player.
+- **Fewer frozen pictures in wild scenes on phones.** The player looks ahead at how much work each scene is, and shares it better between the processor's cores.
+- **Films play with less work**, about a fifth to a third less, with exactly the same pictures.
+- Skipping around in a film is quicker on slow computers.
+- The size shown before you start now says roughly how much lossless sound adds, and that 720p is best for phones.
+- **Fixed:** the Android player would have read films from the wrong place, because Android skips ahead by itself. Build your Android player again to get this.
+- The Android player pauses when you leave it, knows the names of the films you choose, and has a proper icon.
+- On phones, the middle of the empty player is a button that opens films.
+- `tests/android.py` turns the Android project into an app with free tools only, without Android Studio.
+
+## v0.0.7 (2026-12-30)
+
+- **Transitions** between pictures and clips in a music video: Fade, Fade through black, Flip, Zoom in and out, Zoom out and in, and Slide. One for all of them, or a different one for each, from 0.2 to 3 seconds. They take the place of the tick for fading.
+- The editor plays a transition as soon as you choose it.
+- **Fixed:** in the editor, a clip shown to its very end could jump in the middle of a fade.
+- Films and players from v0.0.6 are not affected. There is no need to build your players again.
+
+## v0.0.6 (2026-12-30)
+
+- **A music video editor.** Put pictures and video clips along your song, drag them into order, cut them, make them longer or shorter, and see it play before it is made. Pictures can move slowly closer or away.
+- **Make it for me.** It finds the beat of your song and cuts a whole music video to it.
+- The editor keeps your work when you close the page.
+- **More sound tracks.** Keep other languages in a film, or add an instrumental to a music video. People choose in the player, behind the cog.
+- **HDR.** HDR10 and HLG films keep their colours. The player brings them down softly for ordinary screens. 10-bit videos now keep their 10 bits while a film is made.
+- **Faster.** Making a film is about a quarter quicker with Quick, and two fifths quicker with Normal, at the same size and quality.
+- **The first formula blocks.** Colour can be drawn from brightness, and is used wherever that is smaller. Films are up to 1% smaller.
+- **Fixed:** a player written straight into a web page, as the README shows, did not start in Chrome and Opera.
+- **Build your players again.** Films from this version need the new player. Your older films play in the new one as before.
+
 ## v0.0.5 (2026-12-29)
 
 - **Full screen no longer flashes on and off.** A held or sticking key could press the full screen button many times a second. It now counts once. Build your players again to get this.

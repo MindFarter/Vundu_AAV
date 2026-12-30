@@ -2,7 +2,6 @@ package @PACKAGE@;
 
 import android.app.Activity;
 import android.content.Intent;
-import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
@@ -20,22 +19,24 @@ import java.io.ByteArrayInputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Shows the player page, and hands it the film that was tapped. Nothing goes to the internet. */
+/** Shows the player page, and hands it the films that were chosen. Nothing goes to the internet. */
 public class Player extends Activity {
     private static final String HOME = "https://player.invalid/";
     private WebView web;
+    private WebChromeClient chrome;
     private FrameLayout all;
     private View full;
     private WebChromeClient.CustomViewCallback leave;
-    private ValueCallback<Uri[]> picked;
-    private volatile Uri film;
+    private volatile List<Uri> films = new ArrayList<>();
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -54,14 +55,15 @@ public class Player extends Activity {
                     return reply(404, "text/plain", new ByteArrayInputStream(new byte[0]), new HashMap<String, String>());
                 }
             }
-            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+            // Without @Override, so that Android 6's free tools can build it too (tests/android.py).
+            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 return !r.getUrl().toString().startsWith(HOME);
             }
         });
-        web.setWebChromeClient(new WebChromeClient() {
+        chrome = new WebChromeClient() {
             @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> to, FileChooserParams p) {
-                if (picked != null) picked.onReceiveValue(null);
-                picked = to;
+                // The page gets the films from answer(), which knows their names and can read very big ones.
+                to.onReceiveValue(null);
                 // Phones do not know .vav, so every kind of file is offered.
                 Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
                     .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, p.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
@@ -81,39 +83,45 @@ public class Player extends Activity {
                 full = null;
                 leave.onCustomViewHidden();
             }
-        });
+        };
+        web.setWebChromeClient(chrome);
         all = new FrameLayout(this);
         all.setBackgroundColor(Color.parseColor("@BACK@"));
         all.setFitsSystemWindows(true);
         all.addView(web, new FrameLayout.LayoutParams(-1, -1));
         setContentView(all);
-        film = getIntent().getData();
+        if (getIntent().getData() != null) films.add(getIntent().getData());
         web.loadUrl(HOME);
     }
 
     @Override protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
         if (i.getData() == null) return;
-        film = i.getData();
+        List<Uri> one = new ArrayList<>();
+        one.add(i.getData());
+        films = one;
         web.loadUrl(HOME);
     }
 
     @Override protected void onActivityResult(int what, int ok, Intent i) {
         super.onActivityResult(what, ok, i);
-        if (picked == null) return;
-        Uri[] all = null;
-        if (ok == RESULT_OK && i != null && i.getClipData() != null) {
-            all = new Uri[i.getClipData().getItemCount()];
-            for (int n = 0; n < all.length; n++) all[n] = i.getClipData().getItemAt(n).getUri();
-        } else if (ok == RESULT_OK && i != null && i.getData() != null) {
-            all = new Uri[] { i.getData() };
-        }
-        picked.onReceiveValue(all);
-        picked = null;
+        if (ok != RESULT_OK || i == null) return;
+        List<Uri> all = new ArrayList<>();
+        if (i.getClipData() != null) for (int n = 0; n < i.getClipData().getItemCount(); n++) all.add(i.getClipData().getItemAt(n).getUri());
+        else if (i.getData() != null) all.add(i.getData());
+        if (all.isEmpty()) return;
+        films = all;
+        web.evaluateJavascript("fetch('films').then(r => r.json()).then(l => show(l, true))", null);
+    }
+
+    /** Leaving the app pauses the film. */
+    @Override protected void onStop() {
+        super.onStop();
+        web.evaluateJavascript("document.querySelector('aav-player').pause()", null);
     }
 
     @Override public void onBackPressed() {
-        if (full != null) web.getWebChromeClient().onHideCustomView(); else super.onBackPressed();
+        if (full != null) chrome.onHideCustomView(); else super.onBackPressed();
     }
 
     @Override protected void onDestroy() {
@@ -128,35 +136,29 @@ public class Player extends Activity {
         if ("/".equals(path)) return reply(200, "text/html", getAssets().open("player.html"), h);
         if ("/films".equals(path)) {
             JSONArray list = new JSONArray();
-            if (film != null) list.put(new JSONObject().put("src", "film").put("name", name(film)));
+            for (int n = 0; n < films.size(); n++) {
+                String name = name(films.get(n));
+                list.put(new JSONObject().put("src", "film/" + n + "/" + Uri.encode(name)).put("name", name));
+            }
             return reply(200, "application/json", new ByteArrayInputStream(list.toString().getBytes("UTF-8")), h);
         }
-        if (!"/film".equals(path) || film == null) throw new IOException("nothing here");
-        AssetFileDescriptor f = getContentResolver().openAssetFileDescriptor(film, "r");
-        long size = f.getLength(), from = 0, to = size - 1;
-        String want = r.getRequestHeaders().get("Range");
-        if (want == null) want = r.getRequestHeaders().get("range");
-        Matcher m = Pattern.compile("bytes=(\\d+)-(\\d*)").matcher(want == null ? "" : want);
-        boolean part = m.matches();
-        if (part) {
-            from = Long.parseLong(m.group(1));
-            if (!m.group(2).isEmpty()) to = Math.min(to, Long.parseLong(m.group(2)));
-            h.put("Content-Range", "bytes " + from + "-" + to + "/" + size);
-        }
-        h.put("Accept-Ranges", "bytes");
-        h.put("Content-Length", String.valueOf(to - from + 1));
-        InputStream in = f.createInputStream();
+        // film/0/Name.vav/100-199 is the second hundred bytes of the first film. A Range header would not do:
+        // Android's own web view then skips that far once more, in whatever it is given.
+        Matcher m = Pattern.compile("/film/(\\d+)/.*/(\\d+)-(\\d+)", Pattern.DOTALL).matcher(path);
+        if (!m.matches() || Integer.parseInt(m.group(1)) >= films.size()) throw new IOException("nothing here");
+        long from = Long.parseLong(m.group(2)), to = Long.parseLong(m.group(3));
+        InputStream in = getContentResolver().openAssetFileDescriptor(films.get(Integer.parseInt(m.group(1))), "r").createInputStream();
         for (long left = from; left > 0; ) {
             long n = in.skip(left);
             if (n <= 0) { in.close(); throw new IOException("the film is shorter than it should be"); }
             left -= n;
         }
-        return reply(part ? 206 : 200, "application/octet-stream", new Some(in, to - from + 1), h);
+        return reply(200, "application/octet-stream", new Some(in, to - from + 1), h);
     }
 
     private static WebResourceResponse reply(int code, String kind, InputStream body, Map<String, String> h) {
         h.put("Cache-Control", "no-store");
-        return new WebResourceResponse(kind, kind.startsWith("text") ? "UTF-8" : null, code, code == 206 ? "Partial Content" : code == 200 ? "OK" : "Not Found", h, body);
+        return new WebResourceResponse(kind, kind.startsWith("text") ? "UTF-8" : null, code, code == 200 ? "OK" : "Not Found", h, body);
     }
 
     private String name(Uri u) {
